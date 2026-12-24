@@ -15,6 +15,9 @@ Lua, or sh and awk. No toolkit, nothing to compile.
 
 Keys and options are at the top of each file.
 
+`XF9P/` is more than a program: a whole desktop after Xfce, see its
+[README](XF9P/README.md).
+
 ## Run
 
 In a terminal of a running p9wm, with `p9ui` in `$PATH`:

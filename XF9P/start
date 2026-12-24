@@ -1,0 +1,14 @@
+#!/bin/sh
+# Run the desktop.
+#	start		on this VT, by p9run (its flags may follow)
+#	start -test [WxH]	without a screen, to try it: prints where its files are
+dir=$(cd "$(dirname "$0")" && pwd)
+if [ "$1" != -test ]; then
+	command -v p9run >/dev/null || { echo "start: no p9run in \$PATH; see Plan9Linux's doc/INSTALL.org" >&2; exit 1; }
+	exec p9run -init "$dir/init.lua" "$@"
+fi
+t=$(mktemp -d) && mkdir -p "$t/ns" "$t/srv" "$t/run" && chmod 700 "$t/run" || exit 1
+echo "NAMESPACE=$t/ns P9SRV=$t/srv XDG_RUNTIME_DIR=$t/run"
+NAMESPACE=$t/ns P9SRV=$t/srv XDG_RUNTIME_DIR=$t/run
+export NAMESPACE P9SRV XDG_RUNTIME_DIR
+exec p9wm -b headless -size "${2:-1280x800}" -wl -init "$dir/init.lua"
