@@ -20,27 +20,6 @@ local function load(dir, first)
 	for i, f in ipairs(files) do if f == first then at = i end end
 end
 
-local function jpegsize(f)
-	local h = io.open(f, "rb")
-	if not h then return end
-	h:seek("set", 2)
-	for _ = 1, 200 do
-		local b = h:read(4)
-		if not b or #b < 4 then break end
-		local ff, m, p, q = b:byte(1, 4)
-		if ff ~= 255 then break end
-		if m >= 0xC0 and m <= 0xCF and m ~= 0xC4 and m ~= 0xC8 and m ~= 0xCC then
-			local s = h:read(5)
-			h:close()
-			if not s or #s < 5 then return end
-			local _, h1, h2, w1, w2 = s:byte(1, 5)
-			return w1 * 256 + w2, h1 * 256 + h2
-		end
-		h:seek("cur", p * 256 + q - 2)
-	end
-	h:close()
-end
-
 local function get(path)
 	local k = path .. "\1" .. turn
 	if info[k] ~= nil then return info[k] end
@@ -52,14 +31,7 @@ local function get(path)
 		xf.sh("timeout 20 convert " .. quote(path .. "[0]") .. " -auto-orient -rotate " .. turn .. " " .. quote("png:" .. f))
 		ok, w, h = xf.goodimage(f)
 	end
-	if ok and not w then
-		w, h = jpegsize(f)
-		if not w then
-			local s = xf.readfile(f) or ""
-			if s:sub(1, 3) == "GIF" then local a1, a2, b1, b2 = s:byte(7, 10) w, h = a1 + a2 * 256, b1 + b2 * 256 end
-		end
-	end
-	info[k] = ok and w and w > 0 and h > 0 and { f, w, h } or false
+	info[k] = ok and { f, w, h } or false
 	return info[k]
 end
 
@@ -95,7 +67,7 @@ local function draw(u)
 	local c, y, bottom = u.c, bars and 60 or 0, bars and u.h - 24 or u.h
 	local h = bottom - y
 	c:rect(0, y, u.w, h, { color = full and "000000" or "2b2d30" })
-	u:at(0, y, u.w, h, { wheel = function(d) if zoom then setzoom(zoom * (d < 0 and 1.15 or 1 / 1.15)) else step(d) end end, double = fullscreen,
+	u:at(0, y, u.w, h, { wheel = function(d, m) if zoom or m.ctrl then setzoom((zoom or fit) * (d < 0 and 1.15 or 1 / 1.15)) else step(d) end end, double = fullscreen,
 		press = function(px, py) a.gx, a.gy = px - ox, py - oy end, drag = function(px, py) if zoom then ox, oy = px - a.gx, py - a.gy a:redraw() end end,
 		right = function(px, py) xf.menu{ p = a, x = px, y = py, items = menu() } end }, "view")
 	local f = files[at]
@@ -107,15 +79,15 @@ local function draw(u)
 		local z = zoom or fit
 		z = min(z, 8000 / i[2], 8000 / i[3])	-- p9ui draws none larger
 		local w, t = max(1, i[2] * z), max(1, i[3] * z)
+		c:clip(0, y, u.w, h)
 		c:image((u.w - w) / 2 + ox, y + (h - t) / 2 + oy, w, t, i[1])
+		c:unclip()
 	end
 	if bars then
-		c:rect(0, bottom, u.w, 24, { color = theme.bg })
 		c:line(0, bottom + 0.5, u.w, bottom + 0.5, { color = theme.border })
 		if i then u:text(10, bottom + 13, ("%s    %d x %d    %.0f%%"):format(f:match("[^/]*$"), i[2], i[3], (zoom or fit) * 100), { width = u.w - 20 }) end
 	end
-	if bars then	-- p9ui doesn't cut pictures off, so these come after it
-		c:rect(0, 0, u.w, 60, { color = theme.bg })
+	if bars then
 		y = u:menubar{ { "File", menu },
 			{ "View", function() return { { "Zoom In", function() setzoom((zoom or fit) * 1.25) end, icon = "zoom-in", key = "+" }, { "Zoom Out", function() setzoom((zoom or fit) / 1.25) end, icon = "zoom-out", key = "-" }, { "Zoom Fit", function() setzoom(nil) end, icon = "zoom-fit", key = "0" }, { "Normal Size", function() setzoom(1) end, icon = "zoom-1", key = "=" }, "-",
 				{ "Rotate Left", function() rotate(270) end, icon = "rotate-left" }, { "Rotate Right", function() rotate(90) end, icon = "rotate-right" }, "-", { "Fullscreen", fullscreen, icon = "fullscreen", key = "F11" }, { "Slideshow", slideshow, check = show ~= nil, key = "F5" } } end },

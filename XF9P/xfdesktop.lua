@@ -233,6 +233,7 @@ local function wall(o, first)
 		for i, it in ipairs(items) do
 			local x, y = it.x, it.y
 			if p.dragging and selected[it.path] then x, y = x + p.dx, y + p.dy end
+			if p.dropover == "i" .. i then c:rect(x + 2, y, cw - 4, ch - 4, { radius = 4, color = theme.accent .. "80" }) end
 			if p.over == "i" .. i and not selected[it.path] then c:rect(x + 2, y, cw - 4, ch - 4, { radius = 4, color = "ffffff20" }) end
 			xf.icon(c, it.icon, x + (cw - s) / 2, y + 4, s)
 			for j, l in ipairs(wrap2(it.name, cw - 10, theme.size - 1)) do
@@ -251,13 +252,14 @@ local function wall(o, first)
 		end
 	end
 	local function item(name) return items[tonumber(name:match("^i(%d+)$") or "")] end
-	function p.press(name, x, y, b)
+	function p.press(name, x, y, b, m)
 		local it = item(name)
 		p.px, p.py, p.dx, p.dy = x, y, 0, 0
 		if it then
-			if not selected[it.path] then selected = { [it.path] = true } end
+			if m.ctrl and b == 1 then selected[it.path] = not selected[it.path] or nil
+			elseif not selected[it.path] then selected = { [it.path] = true } end
 		else
-			selected = {}
+			if not m.ctrl then selected = {} end
 			if b == 1 then band = { x, y, x, y } end
 		end
 		p:redraw()
@@ -273,37 +275,55 @@ local function wall(o, first)
 			end
 		elseif item(name) then
 			p.dx, p.dy = x - p.px, y - p.py
-			if math.abs(p.dx) + math.abs(p.dy) > 8 then p.dragging = true end
+			if not p.dragging and not p.gives and math.abs(p.dx) + math.abs(p.dy) > 8 then
+				-- files can go to another window; the others only elsewhere here
+				local l = {}
+				for _, i in ipairs(items) do if selected[i.path] and i.file then l[#l + 1] = i.path end end
+				if #l > 0 then
+					p.gives = true
+					p:carry{ type = "files", data = l, label = #l == 1 and item(name).name or #l .. " files" }
+				else p.dragging = true end
+			end
 		end
 		p:redraw()
 	end
+	local function rearrange()	-- what is selected goes by dx, dy
+		local cw, ch = cell()
+		local moved = {}
+		for _, it in ipairs(items) do
+			if selected[it.path] then moved[it.name] = { math.max(0, math.floor((it.x + p.dx - 6) / cw + 0.5)), math.max(0, math.floor((it.y + p.dy - 6 - p.top) / ch + 0.5)) } end
+		end
+		for _, it in ipairs(items) do positions[it.name] = moved[it.name] or { it.col, it.row } end	-- the others stay
+		savepositions()
+	end
 	function p.release()
-		if band then band = nil end
+		band, p.gives = nil, nil
 		if p.dragging then
-			local cw, ch = cell()
 			p.dragging, p.dragged = false, true
-			-- onto a folder, or the trash: there; else it stays where it is put
-			local onto
-			for _, it in ipairs(items) do
-				if not selected[it.path] and p.px + p.dx >= it.x and p.px + p.dx < it.x + cw and p.py + p.dy >= it.y and p.py + p.dy < it.y + ch then onto = it end
-			end
-			local files = {}
-			for _, it in ipairs(items) do if selected[it.path] and it.file then files[#files + 1] = it.path end end
-			if onto and #files > 0 and onto.kind == "trash" then kinds.trash(files, look)
-			elseif onto and #files > 0 and onto.kind == "dir" then kinds.move(files, onto.path, look)
-			else
-				local moved = {}
-				for _, it in ipairs(items) do
-					if selected[it.path] then moved[it.name] = { math.max(0, math.floor((it.x + p.dx - 6) / cw + 0.5)), math.max(0, math.floor((it.y + p.dy - 6 - p.top) / ch + 0.5)) } end
-				end
-				for _, it in ipairs(items) do	-- the others stay
-					local at = moved[it.name] or { it.col, it.row }
-					positions[it.name] = at
-				end
-				savepositions()
-			end
+			rearrange()
 		end
 		p:redraw()
+	end
+	function p.dropped() p.gives, p.dropover = nil, nil p:redraw() end
+	function p.dragover(name)
+		local it = item(name)
+		local on = it and (it.kind == "dir" or it.kind == "trash") and name or nil
+		if on ~= p.dropover then p.dropover = on p:redraw() end
+	end
+	function p.dragout() p.dropover = nil p:redraw() end
+	function p.drop(name, x, y, kind, data, m)
+		p.dropover = nil
+		p:redraw()
+		if kind ~= "files" then return end
+		local it = item(name)
+		if it and it.kind == "trash" then return kinds.trash(data, look) end
+		if it and it.kind == "dir" and not selected[it.path] then return kinds.drop(data, it.path, m, look) end
+		if p.gives and not m.ctrl then
+			p.dx, p.dy = x - p.px, y - p.py
+			return rearrange()
+		end
+		os.execute("mkdir -p " .. quote(dir))
+		kinds.drop(data, dir, m, look)
 	end
 	function p.click(name, x, y, b)
 		if p.dragged then p.dragged = nil return end

@@ -118,8 +118,7 @@ local function shoot()
 			xf.readstate()
 			for _, w in ipairs(xf.state.windows) do
 				if w.id == xf.state.active then	-- with its title
-					local top = w.y - (w.full and 0 or xf.conf["wm.title"] * xf.output().scale)
-					if not take{ w.x, floor(top), w.x1, w.y1 } then return end
+					if not take{ w.x, w.y, w.x1, w.y1 } then return end
 					if now and to then if save(to) then done() end else result() end
 					return
 				end

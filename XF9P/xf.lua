@@ -215,11 +215,18 @@ function xf.where(p)
 	local ok, s = pcall(wm.read, (p.window and "win/" or "panel/") .. p.id .. "/ctl")
 	local x, y = (ok and s or ""):match("(%-?%d+)%s+(%-?%d+)")
 	x, y = tonumber(x) or 0, tonumber(y) or 0
-	if p.window then x, y = x + xf.conf["wm.border"], y + xf.conf["wm.border"] end
 	local outs = xf.outputs()
 	local o = outs[1]
 	for _, q in ipairs(outs) do
 		if x >= q.x0 and x < q.x1 and y >= q.y0 and y < q.y1 then o = q end
+	end
+	if p.window then	-- inside its border, below its title
+		local b, h = xf.conf["wm.border"], floor(xf.conf["wm.title"] * o.scale + 0.5)
+		xf.readstate()
+		for _, w in ipairs(xf.state.windows) do
+			if w.id == p.id then if w.full then b, h = 0, 0 elseif w.max then b = 0 end end
+		end
+		x, y = x + b, y + b + h
 	end
 	return o, (x - o.x0) / o.scale, (y - o.y0) / o.scale
 end
@@ -239,25 +246,10 @@ function xf.icon(c, name, x, y, size, color, bg)
 end
 function xf.hasicon(name) return drawn[name] ~= nil end
 
--- p9ui ends a script whose picture is bad, so look first: whole, and of a kind it
--- can draw.
+-- can it be drawn? And its size
 function xf.goodimage(name)
-	local f = io.open(name, "rb")
-	if not f then return false end
-	local head = f:read(26) or ""
-	local size = f:seek("end") or 0
-	f:seek("set", max(0, size - 64))
-	local tail = f:read(64) or ""
-	f:close()
-	if head:sub(1, 8) == "\137PNG\r\n\26\n" then
-		local a, b, c, d, e, g, h, i = head:byte(17, 24)
-		if not i then return false end
-		local w, t = ((a * 256 + b) * 256 + c) * 256 + d, ((e * 256 + g) * 256 + h) * 256 + i
-		return tail:find("IEND", 1, true) ~= nil and w * t < 6e7, w, t
-	end
-	if head:sub(1, 3) == "\255\216\255" then return tail:find("\255\217", 1, true) ~= nil end
-	if head:sub(1, 4) == "GIF8" then return tail:find(";", 1, true) ~= nil end
-	return false
+	local w, h = imagesize(name)
+	return w ~= nil, w, h
 end
 
 -- Applications' icons are files. An svg is made a png by rsvg-convert, if there is
@@ -640,7 +632,9 @@ function U:at(x, y, w, h, on, id)
 	id = id or "k" .. self.n
 	self.on[id] = on
 	self.c:click(x, y, w, h, id)
-	return id == self.p.over, id == self.p.held
+	local p = self.p
+	if on.drop and p.dropover == id then self.c:rect(x, y, w, h, { color = theme.accent .. "38" }) end
+	return id == p.over, id == p.held
 end
 
 function U:text(x, y, s, o)
@@ -806,7 +800,8 @@ function U:scroll(x, y, h, total, page, top, set)
 end
 
 -- A list in rows. s keeps top (from 0) and sel; o: n, row (their height), draw(i, x, y, w, h, chosen),
--- pick(i), open(i), menu(i, x, y), plain: no frame
+-- pick(i, x, y, mods), open(i), menu(i, x, y), plain: no frame; carry(i): what to drag, as for
+-- p:carry; drop(i or nil, type, data, mods), takes(i): only onto those
 function U:rows(x, y, w, h, s, o)
 	local c, p = self.c, self.p
 	if not o.plain then
@@ -821,7 +816,7 @@ function U:rows(x, y, w, h, s, o)
 		s.show = nil
 	end
 	local function wheel(d) s.top = max(0, min(o.n - page, s.top + 3 * d)) p:redraw() end
-	self:at(x, y, w, h, { wheel = wheel, click = o.none, right = o.nonemenu })
+	self:at(x, y, w, h, { wheel = wheel, click = o.none, right = o.nonemenu, drop = o.drop and function(kind, data, m) o.drop(nil, kind, data, m) end })
 	local rw = w - 2 - (o.n > page and 13 or 0)
 	for k = 1, min(page, o.n - s.top) do
 		local i = s.top + k
@@ -829,10 +824,11 @@ function U:rows(x, y, w, h, s, o)
 		local chosen = s.sel == i
 		if o.chosen then chosen = o.chosen(i) end
 		local over = self:at(x + 1, ry, rw, o.row, {
-			click = function(px, py) s.sel = i if o.pick then o.pick(i, px, py) end p:redraw() end,
+			click = function(px, py, m) s.sel = i if o.pick then o.pick(i, px, py, m) end p:redraw() end,
 			double = o.open and function() o.open(i) p:redraw() end,
 			right = o.menu and function(px, py) s.sel = i if o.pick then o.pick(i) end o.menu(i, px, py) p:redraw() end,
-			wheel = wheel,
+			wheel = wheel, carry = o.carry and function() return o.carry(i) end,
+			drop = o.drop and (not o.takes or o.takes(i)) and function(kind, data, m) o.drop(i, kind, data, m) end or nil,
 		})
 		if chosen then c:rect(x + 1, ry, rw, o.row, { color = theme.accent })
 		elseif over then c:rect(x + 1, ry, rw, o.row, { color = theme.hover }) end
@@ -852,30 +848,63 @@ end
 
 -- A line to type in. e = xf.entry("text"); e.text is what is there.
 function xf.entry(text) local e = { text = text or "" } e.at = #xf.chars(e.text) return e end
-function xf.setentry(e, text) e.text, e.all = text, nil e.at = #xf.chars(text) end
+function xf.setentry(e, text) e.text, e.all, e.mark = text, nil, nil e.at = #xf.chars(text) end
 
-local function editkey(e, k)
+local function marked(e, n)	-- from and to, in characters, if something is
+	if e.all then return 0, n end
+	if e.mark and e.mark ~= e.at then return min(e.mark, e.at, n), min(n, max(e.mark, e.at)) end
+end
+
+local function editkey(e, k, m)
+	m = m or {}
 	local t = xf.chars(e.text)
-	local function put(s)
-		if e.all then t, e.at, e.all = {}, 0, nil end
+	local a, b = marked(e, #t)
+	local function put(s)	-- in place of what is marked
+		if a then
+			for _ = a + 1, b do table.remove(t, a + 1) end
+			e.at = a
+		end
+		e.all, e.mark = nil, nil
 		for _, ch in ipairs(xf.chars(s)) do
 			e.at = e.at + 1
 			table.insert(t, e.at, ch)
 		end
 	end
-	if k == "left" then e.at = e.all and 0 or max(0, e.at - 1) e.all = nil
-	elseif k == "right" then e.at = e.all and #t or min(#t, e.at + 1) e.all = nil
-	elseif k == "home" then e.at, e.all = 0, nil
-	elseif k == "end" or k == "ctrl-e" then e.at, e.all = #t, nil
-	elseif k == "ctrl-a" then e.all = #t > 0 or nil
-	elseif k == "backspace" then
-		if e.all then put("") elseif e.at > 0 then table.remove(t, e.at) e.at = e.at - 1 end
-	elseif k == "delete" then
-		if e.all then put("") elseif e.at < #t then table.remove(t, e.at + 1) end
-	elseif k == "ctrl-u" then t, e.at, e.all = {}, 0, nil
+	local function go(at)
+		if m.shift then
+			if e.all then e.mark = at < e.at and #t or 0 end
+			e.mark = e.mark or e.at
+		else e.mark = nil end
+		e.all = nil
+		e.at = max(0, min(#t, at))
+	end
+	local function word(d)
+		local i = e.at
+		local function is(j) return (t[j] or " "):match("[%w_\128-\255]") ~= nil end
+		if d < 0 then
+			while i > 0 and not is(i) do i = i - 1 end
+			while i > 0 and is(i) do i = i - 1 end
+		else
+			while i < #t and not is(i + 1) do i = i + 1 end
+			while i < #t and is(i + 1) do i = i + 1 end
+		end
+		return i
+	end
+	if k == "left" then go(a and not m.shift and a or m.ctrl and word(-1) or e.at - 1)
+	elseif k == "right" then go(a and not m.shift and b or m.ctrl and word(1) or e.at + 1)
+	elseif k == "home" then go(0)
+	elseif k == "end" or k == "ctrl-e" then go(#t)
+	elseif k == "ctrl-a" then e.all, e.mark = #t > 0 or nil, nil
+	elseif k == "backspace" or k == "delete" then
+		if not a then
+			if k == "backspace" then a, b = m.ctrl and word(-1) or max(0, e.at - 1), e.at else a, b = e.at, m.ctrl and word(1) or min(#t, e.at + 1) end
+		end
+		put("")
+	elseif k == "ctrl-u" then t, e.at, e.all, e.mark = {}, 0, nil, nil
 	elseif k == "ctrl-c" or k == "ctrl-x" then
-		if not e.secret then pcall(wm.write, "snarf", e.text) end
-		if k == "ctrl-x" then t, e.at, e.all = {}, 0, nil end
+		if not a then a, b = 0, #t end
+		if not e.secret then pcall(wm.write, "snarf", table.concat(t, "", a + 1, b)) end
+		if k == "ctrl-x" then put("") end
 	elseif k == "ctrl-v" then
 		local ok, s = pcall(wm.read, "snarf")
 		if ok then put((s:gsub("[\r\n]+$", ""):gsub("%c", " "))) end
@@ -905,25 +934,35 @@ function U:entry(x, y, w, h, e, o)
 	while first <= e.at and textwidth(table.concat(t, "", first, e.at), { size = size }) > room do first = first + 1 end
 	while first > 1 and textwidth(table.concat(t, "", first - 1), { size = size }) < room do first = first - 1 end
 	e.first = first
-	self:at(x, y, w, h, { press = function(px)
-		p.entry, e.all = e, nil
-		e.at = first - 1
-		while e.at < #t and textwidth(table.concat(t, "", first, e.at + 1), { size = size }) - 3 < px - x - left do e.at = e.at + 1 end
+	local function to(px)
+		local at = first - 1
+		while at < #t and textwidth(table.concat(t, "", first, at + 1), { size = size }) - 3 < px - x - left do at = at + 1 end
+		return at
+	end
+	self:at(x, y, w, h, { press = function(px, _, m)
+		p.entry = e
+		e.mark = m.shift and (e.mark or e.at) or nil
+		e.all, e.at = nil, to(px)
+		e.mark = e.mark or e.at
 		p:redraw()
-	end, double = function() e.all = true p:redraw() end })
+	end, drag = function(px) e.at = px < x + left and max(0, e.at - 1) or to(px) p:redraw() end, double = function() e.all = true p:redraw() end })
 	c:rect(x, y, w, h, { radius = 3, color = theme.base })
 	c:rect(x, y, w, h, { radius = 3, color = on and theme.accent or theme.border, border = 1 })
 	if o.icon then self:icon(o.icon, x + 7, y + h / 2 - 8, 16, theme.dim) end
 	local shown = table.concat(t, "", first)
 	if #t == 0 and o.hint then self:text(x + left, y + h / 2, o.hint, { color = theme.dim, width = room }) end
-	if on and e.all then c:rect(x + left, y + 4, min(room, textwidth(shown, { size = size })), h - 8, { color = theme.accent .. "70" }) end
+	local a, b = marked(e, #t)
+	if on and a and b >= first then
+		local x0 = textwidth(table.concat(t, "", first, max(a, first - 1)), { size = size })
+		c:rect(x + left + x0, y + 4, min(room - x0, textwidth(table.concat(t, "", max(a + 1, first), b), { size = size })), h - 8, { color = theme.accent .. "70" })
+	end
 	if shown ~= "" then self:text(x + left, y + h / 2, shown, { width = room + 1 }) end
 	if on and not e.all then
 		c:rect(x + left + textwidth(table.concat(t, "", first, e.at), { size = size }), y + 5, 1.4, h - 10, { color = theme.fg })
 	end
 end
 
--- { { "File", items or function }, ... }; alt isn't told to us, so f10 opens it
+-- { { "File", items or function }, ... }; f10 opens it, or alt and the first letter of one
 function U:menubar(menus)
 	local c, p, h = self.c, self.p, 26
 	local x = 4
@@ -935,7 +974,7 @@ function U:menubar(menus)
 		xf.menu{ p = p, x = places[i], y = h, items = menus[i][2], done = function() p.bar = nil p:redraw() end,
 			beside = function(d) open(i + d) end }
 	end
-	p.openbar = open
+	p.openbar, p.menus = open, menus
 	for i, m in ipairs(menus) do
 		local w = textwidth(m[1], { size = theme.size }) + 16
 		places[i] = x
@@ -972,16 +1011,30 @@ function xf.app(t)
 		for _, e in ipairs(u.entries) do there = there or e == p.entry end
 		if not there and p.entry then p.entry = nil if #u.entries > 0 then p:redraw() end end
 	end
-	function p.press(name, x, y, b)
-		p.held = name
+	function p.press(name, x, y, b, m)
+		p.held, p.px, p.py, p.carrying = name, x, y, nil
 		local on = p.on[name]
-		if on and on.press and b == 1 then on.press(x, y) end
-		if name == "-" and b == 1 then p.entry = p.entry end
+		if on and on.press and b == 1 then on.press(x, y, m) end
 		p:redraw()
 	end
 	function p.drag(name, x, y, b)
 		local on = p.on[name]
-		if on and on.drag and b == 1 then on.drag(x, y) end
+		if not on or b ~= 1 then return end
+		if on.drag then on.drag(x, y) end
+		if on.carry and not p.carrying and math.abs(x - p.px) + math.abs(y - p.py) > 6 then
+			p.carrying = true
+			local t = on.carry()
+			if t then p:carry(t) end
+		end
+	end
+	function p.dropped() p.held = nil p:redraw() end
+	function p.dragover(name) if p.dropover ~= name then p.dropover = name p:redraw() end end
+	function p.dragout() p.dropover = nil p:redraw() end
+	function p.drop(name, x, y, kind, data, m)
+		p.dropover = nil
+		local on = p.on[name]
+		if on and on.drop then on.drop(kind, data, m) end
+		p:redraw()
 	end
 	function p.release(name, x, y, b)
 		p.held = nil
@@ -989,39 +1042,45 @@ function xf.app(t)
 		if on and on.release and b == 1 then on.release(x, y) end
 		p:redraw()
 	end
-	function p.click(name, x, y, b)
+	function p.click(name, x, y, b, m)
 		local on = p.on[name]
 		if not on then return end
-		if b == 3 then if on.right then on.right(x, y) end return end
-		if b == 2 then if on.middle then on.middle(x, y) end return end
+		if b == 3 then if on.right then on.right(x, y, m) end return end
+		if b == 2 then if on.middle then on.middle(x, y, m) end return end
 		local now = os.clock()
 		if name == lastname and now - lasttime < 0.4 and on.double then
 			lastname = nil
-			on.double(x, y)
+			on.double(x, y, m)
 		else
 			lastname, lasttime = name, now
-			if on.click then on.click(x, y) end
+			if on.click then on.click(x, y, m) end
 		end
 		p:redraw()
 	end
 	function p.enter() p:redraw() end
 	function p.leave() p:redraw() end
-	function p.wheel(name, way)
+	function p.wheel(name, way, m)
 		local on = p.on[name]
-		if on and on.wheel then on.wheel(way == "up" and -1 or 1) end
+		if on and on.wheel then on.wheel(way == "up" and -1 or 1, m) end
 	end
-	function p.key(k)
-		if t.key and t.key(k) then return p:redraw() end
+	function p.key(k, m)
+		if m.super then return end
+		if m.alt then
+			for i, b in ipairs(p.openbar and p.menus or {}) do if b[1]:sub(1, 1):lower() == k:lower() then return p.openbar(i) end end
+			if #k == 1 then return end
+		end
+		if m.ctrl and #k == 1 then k = "ctrl-" .. k end	-- ctrl-1: p9ui has that only for letters
+		if t.key and t.key(k, m) then return p:redraw() end
 		local e = p.entry
 		if k == "f10" and p.openbar then return p.openbar(1) end
 		if e and k == "tab" and p.entries and #p.entries > 1 then
 			for i, x in ipairs(p.entries) do
-				if x == e then p.entry = p.entries[i % #p.entries + 1] break end
+				if x == e then p.entry = p.entries[(i - 1 + (m.shift and -1 or 1)) % #p.entries + 1] break end
 			end
 			return p:redraw()
 		end
 		if e and k == "return" and e.o and e.o.enter then e.o.enter(e.text) return p:redraw() end
-		if e and editkey(e, k) then
+		if e and editkey(e, k, m) then
 			if e.o and e.o.change then e.o.change(e.text) end
 			return p:redraw()
 		end

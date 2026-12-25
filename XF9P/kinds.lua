@@ -221,6 +221,25 @@ function kinds.rename(path, name)
 	return true
 end
 
+-- Files let go over a folder: moved, or copied from another disk; ctrl: copied, shift: moved, both: linked
+function kinds.drop(list, dir, m, done)
+	local l, inside = {}, false
+	for _, f in ipairs(list) do
+		if dir == f or dir:sub(1, #f + 1) == f .. "/" then inside = true
+		elseif f:sub(1, 1) == "/" and (m.ctrl or (f:match("^(.*)/") or "") ~= (dir == "/" and "" or dir)) then l[#l + 1] = f end
+	end
+	if inside then return end	-- onto itself, most often because it was hardly moved
+	if #l == 0 then return end
+	if dir == xf.datadir .. "/Trash/files" then return kinds.trash(l, done) end
+	if m.ctrl and m.shift then return kinds.link(l, dir, done) end
+	local copy = m.ctrl
+	if not m.ctrl and not m.shift then
+		local a, b = xf.sh("stat -c %d " .. quote(l[1]) .. "; stat -Lc %d " .. quote(dir)):match("(%d+)%s+(%d+)")
+		copy = a ~= b
+	end
+	if copy then kinds.copyto(l, dir, done) else kinds.move(l, dir, done) end
+end
+
 -- The files' clipboard is a file, for all our windows: "copy" or "cut", then a name a line
 local clip = xf.cachedir .. "/clipboard"
 function kinds.copy(list, cut)

@@ -1,8 +1,9 @@
 -- What xfwm4 draws, for init.lua, which decides: the windows' title bars, their menus,
 -- the list of windows while you press alt-tab, and the name of a workspace.
--- A title bar is a window of ours under each window; init.lua keeps it there.
+-- A title bar is a panel that p9wm keeps in its window, in the room init.lua made for it.
+-- A shaded window is hidden, as p9wm has none so low: a strip is there instead.
 local xf = dofile((arg[0]:match("^(.*)/") or ".") .. "/xf.lua")
-local bars = {}	-- our window's number -> the panel, with .of, the window it is for
+local bars, strips = {}, {}	-- a window's number -> the panel, with .of, that number
 local byid = {}	-- what init.lua says of each window
 
 local function key(p)	-- what a title bar shows, as words
@@ -13,12 +14,13 @@ end
 
 local function draw(p, c)
 	local w, conf = byid[p.of], xf.conf
-	local h = w and w.shade and p.h or conf["wm.title"]
+	local h = p.h
 	local on = w and xf.state.active == p.of
 	local ink = on and theme.titlefg or theme.titleofffg
 	c:rect(0, 0, p.w, p.h, { color = theme.title })	-- as the frame is
 	c:rect(0, 0, p.w, h, { color = on and theme.title or theme.titleoff })
 	if on then c:line(0, 0.5, p.w, 0.5, { color = "ffffff28" }) end
+	c:click(0, 0, p.w, h, "bar")
 	if not w then return end
 	local cell = conf["wm.title"]
 	local left, right = conf["wm.buttons"]:match("^([^|]*)|?(.*)$")
@@ -54,33 +56,84 @@ local function winmenu(id, px, py)	-- at a place on the screen, in pixels
 	xf.menu{ out = out, x = (px - out.x0) / out.scale, y = (py - out.y0) / out.scale, items = xf.windowmenu(w) }
 end
 
-local function frame(id)
-	local ok, p = pcall(window, { title = "xf9p-frame", color = false })
-	if not ok then return xf.act("frame 0 " .. id) end
+local lastid, lastat = nil, 0
+local function setup(p, id)
 	p.of = id
-	bars[p.id] = p
 	function p.draw(c) p.was = key(p) draw(p, c) end
-	function p.press(name) p.held = name p:redraw() end
-	function p.release(name, x, y)
-		p.held = nil
-		p:redraw()
-		if p.over ~= name then xf.act("refocus") end	-- let go elsewhere
-	end
-	function p.click(name)
-		local k = name:match("^b(%u)$")
-		local what = ({ T = "stick ", S = "shade ", H = "min ", M = "max ", C = "close " })[k]
-		xf.act("refocus")
-		if what then xf.act(what .. id)
-		elseif k == "O" then
-			local out, x, y = xf.where(p)
-			winmenu(id, out.x0 + x * out.scale, out.y0 + (y + xf.conf["wm.title"]) * out.scale)
-		end
-	end
 	function p.enter() p:redraw() end
 	function p.leave() p:redraw() end
-	function p.key() xf.act("refocus") end
-	function p.closed() bars[p.id] = nil end
-	xf.act("frame " .. p.id .. " " .. id)
+	function p.press(name, x, y)
+		p.held, p.px, p.py, p.gone = name, x, y, nil
+		p:redraw()
+	end
+	function p.release()
+		p.held = nil
+		if p.strip and p.gone then xf.act(("place %d %d %d"):format(id, p.at[1], p.at[2])) end
+		p:redraw()
+	end
+	function p.drag(name, x, y, b)
+		local w = byid[id]
+		if name ~= "bar" or b ~= 1 or not w then return end
+		if not p.gone and math.abs(x - p.px) + math.abs(y - p.py) < 4 then return end
+		if not p.strip then
+			if p.gone or w.full then return end
+			p.gone = true
+			local out, px = xf.where(p)
+			xf.act(("lift %d %d"):format(id, math.floor(out.x0 + (px + x) * out.scale)))
+			return p:movewindow()
+		end
+		p.gone = true
+		local sx, sy = wm.read("pointer"):match("%S+ %S+ %S+ (%S+) (%S+)")
+		local o = p.out
+		sx, sy = (tonumber(sx) - o.x0) / o.scale - p.px, (tonumber(sy) - o.y0) / o.scale - p.py
+		sx, sy = math.floor(math.max(40 - p.w, math.min(o.w - 40, sx))), math.floor(math.max(0, math.min(o.h - p.h, sy)))
+		p.at = { math.floor(o.x0 + sx * o.scale), math.floor(o.y0 + sy * o.scale) }
+		p:set{ margin = { sy, 0, 0, sx } }
+	end
+	function p.click(name, x, y, b)
+		local out, px, py = xf.where(p)
+		if p.gone then return end
+		if p.strip and xf.state.active ~= id then xf.act("activate " .. id) end
+		if b == 3 then return winmenu(id, out.x0 + (px + x) * out.scale, out.y0 + (py + y) * out.scale) end
+		if b == 2 then return xf.act("lower " .. id) end
+		if b ~= 1 then return end
+		if name == "bar" then
+			local now = os.clock()
+			local twice = lastid == id and now - lastat < 0.4
+			lastid, lastat = not twice and id or nil, now
+			local does = ({ maximize = "max ", shade = "shade ", hide = "min " })[xf.conf["wm.double"]]
+			if twice and does then xf.act(does .. id) end
+			return
+		end
+		local k = name:match("^b(%u)$")
+		local what = ({ T = "stick ", S = "shade ", H = "min ", M = "max ", C = "close " })[k]
+		if what then xf.act(what .. id)
+		elseif k == "O" then winmenu(id, out.x0 + px * out.scale, out.y0 + (py + p.h) * out.scale) end
+	end
+	function p.wheel(_, way)	-- up: roll it up
+		local w = byid[id]
+		if w and (way == "up") == not w.shade then xf.act("shade " .. id) end
+	end
+end
+
+local function bar(id)
+	local ok, p = pcall(panel, { window = id, size = { 0, xf.conf["wm.title"] } })
+	if not ok then return end	-- the window has gone
+	bars[id] = p
+	setup(p, id)
+	function p.closed() if bars[id] == p then bars[id] = nil end end
+end
+
+local function strip(w)
+	local x, y = (w.x + w.x1) / 2, w.y
+	local out = xf.outputs()[1]
+	for _, o in ipairs(xf.outputs()) do if x >= o.x0 and x < o.x1 and y >= o.y0 and y < o.y1 then out = o end end
+	local mx, my = math.floor((w.x - out.x0) / out.scale), math.max(0, math.floor((w.y - out.y0) / out.scale))
+	local p = panel{ size = { math.floor((w.x1 - w.x) / out.scale), xf.conf["wm.title"] }, anchor = "top left", margin = { my, 0, 0, mx }, layer = "top", reserve = -1, output = out.name }
+	p.strip, p.out, p.at = true, out, { w.x, w.y }
+	strips[w.id] = p
+	setup(p, w.id)
+	function p.closed() if strips[w.id] == p then strips[w.id] = nil end end
 end
 
 -- ---- alt-tab ----
@@ -157,18 +210,17 @@ local function state()
 	if not xf.readstate() then return end
 	byid = {}
 	for _, w in ipairs(xf.state.windows) do byid[w.id] = w end
-	for _, p in pairs(bars) do if key(p) ~= p.was then p:redraw() end end
+	for _, w in ipairs(xf.state.windows) do
+		if not bars[w.id] then bar(w.id) end
+		local rolled = w.shade and not w.min and (w.stick or w.ws == xf.state.ws)
+		if rolled and not strips[w.id] then strip(w) elseif not rolled and strips[w.id] then strips[w.id]:close() end
+	end
+	for id, p in pairs(strips) do if not byid[id] then p:close() end end
+	for _, l in ipairs{ bars, strips } do for _, p in pairs(l) do if key(p) ~= p.was then p:redraw() end end end
 end
 
 xf.listen(function(what, rest)
-	if what == "frame" then
-		local id = tonumber(rest)
-		for _, p in pairs(bars) do if p.of == id then return end end
-		if id then frame(id) end
-	elseif what == "unframe" then
-		local p = bars[tonumber(rest)]
-		if p then p:close() end
-	elseif what == "winmenu" then
+	if what == "winmenu" then
 		local id, x, y = rest:match("^(%d+) (%-?%d+) (%-?%d+)")
 		winmenu(tonumber(id), tonumber(x), tonumber(y))
 	elseif what == "tab" then
@@ -177,9 +229,11 @@ xf.listen(function(what, rest)
 		for id in ids:gmatch("%d+") do t[#t + 1] = id end
 		showtab(tonumber(at), t)
 	elseif what == "workspace" then shownname(tonumber(rest))
-	elseif what == "config" then for _, p in pairs(bars) do p:redraw() end
+	elseif what == "config" then
+		for _, p in pairs(strips) do p:close() end
+		for _, p in pairs(bars) do p:set{ size = { 0, xf.conf["wm.title"] } } p:redraw() end
+		state()
 	elseif what == "quit" then quit()
 	elseif what == "event" and rest:sub(1, 7) == "status " then state() end
 end)
 state()
-xf.act("shell")

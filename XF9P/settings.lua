@@ -157,7 +157,7 @@ titled.panel = { 540, 560, function(u, y)
 	u:check(32, y + 144, "Show button labels", C["panel.labels"], set("panel.labels"))
 	u:check(270, y + 144, "Windows from all workspaces", C["panel.allworkspaces"], set("panel.allworkspaces"))
 	u:check(32, y + 172, "Show the menu's title", C["panel.menu"] ~= "", function(v) xf.save("panel.menu", v and "Applications" or "") end)
-	for i, q in ipairs{ { "Volume", "panel.volume" }, { "Network", "panel.network" }, { "Battery", "panel.battery" }, { "Clipman", "panel.clipman" } } do u:check(32 + (i - 1) * 116, y + 212, q[1], C[q[2]], set(q[2])) end
+	for i, q in ipairs{ { "Volume", "panel.volume" }, { "Network", "panel.network" }, { "Battery", "panel.battery" }, { "Clipman", "panel.clipman" }, { "Tray", "panel.tray" } } do u:check(32 + (i - 1) * 94, y + 212, q[1], C[q[2]], set(q[2])) end
 	y = y + 262
 	u:frame(16, y, u.w - 32, 178, "Dock")
 	u:check(32, y + 42, "Show it", C.dock, set("dock"))
@@ -181,7 +181,7 @@ local shortcuts = {
 }
 titled.wm = { 560, 500, function(u, y)
 	state.tab = state.tab or 1
-	y = u:tabs(0, y + 6, u.w, { "Style", "Keyboard", "Advanced" }, state.tab, function(i) state.tab = i end) + 14
+	y = u:tabs(0, y + 6, u.w, { "Style", "Keyboard", "Focus", "Advanced" }, state.tab, function(i) state.tab = i end) + 14
 	if state.tab == 1 then
 		u:text(20, y + 8, "The colours are the theme's: see Appearance.", { color = theme.dim })
 		y = y + 26
@@ -212,10 +212,20 @@ titled.wm = { 560, 500, function(u, y)
 		u:rows(16, y, u.w - 32, u.h - y - 92, state.keys, { n = #shortcuts, row = 26, draw = function(i, x, ry, w, h, on)
 			u:text(x + 8, ry + 13, shortcuts[i][1], { width = w * 0.52, color = on and theme.ink or nil }) u:text(x + w * 0.56, ry + 13, shortcuts[i][2], { width = w * 0.42, color = on and theme.ink or theme.dim }) end })
 		u:text(18, u.h - 72, "To change these, edit init.lua's keys(). Those that start programs: Keyboard.", { color = theme.dim })
+	elseif state.tab == 3 then
+		u:frame(16, y, u.w - 32, 82, "Focus model")
+		u:radio(32, y + 40, "Click to focus", C["wm.focus"] ~= "follow", function() xf.save("wm.focus", "click") end)
+		u:radio(32, y + 64, "Focus follows mouse", C["wm.focus"] == "follow", function() xf.save("wm.focus", "follow") end)
+		y = y + 98
+		u:frame(16, y, u.w - 32, 90, "Raise on focus")
+		u:text(32, y + 44, "Delay before raising")
+		slide(u, 200, y + 44, 200, "wm.raise", 0, 2000, 50, "%d ms")
+		u:text(32, y + 72, "Where the focus follows the mouse. 0: only a click raises a window.", { color = theme.dim })
 	else
 		row(u, y, "Double click on a title")
 		u:combo(230, y, 200, 28, C["wm.double"], { { "maximize", "Maximize window" }, { "shade", "Shade window" }, { "hide", "Hide window" }, { "nothing", "Nothing" } }, set("wm.double"))
 		u:check(24, y + 60, "Wrap workspaces around at the last one", C["wm.wrap"], set("wm.wrap"))
+		u:check(24, y + 88, "Tile windows when moving toward the screen edge", C["wm.tilemove"], set("wm.tilemove"))
 	end
 end }
 

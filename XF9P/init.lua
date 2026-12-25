@@ -1,6 +1,6 @@
 -- XF9P: Xfce's desktop for p9wm, with none of its programs. This is xfwm4: floating
 -- windows with title bars, workspaces, and its keys. shell.lua draws the title
--- bars and what shows while you press alt-tab; the panel, the desktop and the rest are
+-- bars, in the room that wm.title leaves for them, and what shows while you press alt-tab; the panel, the desktop and the rest are
 -- scripts beside this one, which it starts.
 --	p9wm -init XF9P/init.lua
 --
@@ -41,25 +41,15 @@ local function readconf()
 	f:close()
 end
 
--- The colours of the frames, as in xf.lua's themes
-local frames = { ["Greybird"] = "3d434a", ["Greybird-dark"] = "24272a", ["Adwaita"] = "bdb7b1", ["Rio"] = "55aaaa" }
+-- The colours of the borders, as xf.lua's themes have title and titleoff
+local borders = { ["Greybird"] = { "3d434a", "6b7178" }, ["Greybird-dark"] = { "24272a", "3c4044" }, ["Adwaita"] = { "bdb7b1", "d5d0cc" }, ["Rio"] = { "55aaaa", "9eeeee" } }
 
-local win = {}	-- id -> { ws, label, min, max, tile, shade, stick, above, below, full, back = its place before max, frame, new }
-local framed = {}	-- a title bar's id -> its window's
-local maybe = {}	-- windows that came while a title bar was awaited: is it one of them?
-local waiting = 0	-- title bars asked for
+local win = {}	-- id -> { ws, label, min, max, tile, shade, stick, above, below, full, new, back = its place before max, start = before it was dragged }
 local recent = {}	-- ids, the last used first
 local ws, sel = 1, nil
 local cycling	-- while alt-tab goes on: { ids, at }
 local moving	-- a drag of ours goes on, so geometry that comes is from that
 local started
-
-local function now()	-- in ms
-	local f = io.open("/proc/uptime")
-	local s = f and f:read("n") or 0
-	if f then f:close() end
-	return s * 1000
-end
 
 local function scaleat(x, y)
 	local k = {}
@@ -83,10 +73,16 @@ local function output(w)	-- the monitor with the middle of w, else the pointer's
 end
 
 local function border() return conf["wm.border"] end
--- how much is above a window: its title, without the frame's upper border
-local function above(w)
-	local k = scaleat((w.x0 + w.x1) // 2, math.max(0, w.y0))
-	return math.floor(conf["wm.title"] * k + 0.5)
+local function titleheight(x, y) return math.floor(conf["wm.title"] * scaleat(x, y) + 0.5) end
+
+-- Room for its title bar, and a border unless it fills the screen
+local function dress(id)
+	local t, w = win[id], wm.window(id)
+	if not w then return end
+	local h = titleheight((w.x0 + w.x1) // 2, (w.y0 + w.y1) // 2)
+	if t.head ~= h then t.head = h wm.title(id, h) end
+	local b = t.max and 0 or false
+	if t.border ~= b then t.border = b wm.look(id, { border = b }) end
 end
 
 local function visible(id)
@@ -106,7 +102,7 @@ local function publish()
 		if t then
 			local f = {}
 			for _, k in ipairs{ "min", "max", "shade", "stick", "above", "below", "full" } do if t[k] then f[#f + 1] = ',"' .. k .. '":true' end end
-			l[#l + 1] = ('{"id":%d,"frame":%d,"n":%d,"ws":%d,"label":%s,"x":%d,"y":%d,"x1":%d,"y1":%d,"back":%s%s}'):format(w.id, t.frame or 0, t.n, t.ws, str(w.label),
+			l[#l + 1] = ('{"id":%d,"n":%d,"ws":%d,"label":%s,"x":%d,"y":%d,"x1":%d,"y1":%d,"back":%s%s}'):format(w.id, t.n, t.ws, str(w.label),
 				w.x0, w.y0, w.x1, w.y1, t.back and ("[%d,%d,%d,%d]"):format(t.back.x0, t.back.y0, t.back.x1, t.back.y1) or "null", table.concat(f))
 		end
 	end
@@ -117,44 +113,22 @@ local function publish()
 	end
 end
 
--- ---- where windows and their title bars are ----
-
--- A window can't be less than 50 high, so a title bar goes on under its window.
-local function placeframe(id)
-	local t = win[id]
-	if not t or not t.frame then return end
-	local w = wm.window(id)
-	if not w then return end
-	local h = above(w)
-	if t.shade then return end	-- then it is where it was put
-	wm.resize(t.frame, w.x0, w.y0 - h, w.x1, w.y0 - h + math.max(h + border(), 50))
-end
+-- ---- where windows are ----
 
 local function put(id, x0, y0, x1, y1)
-	local t = win[id]
-	t.r = { x0 = x0, y0 = y0, x1 = x1, y1 = y1 }
+	win[id].r = { x0 = x0, y0 = y0, x1 = x1, y1 = y1 }
 	wm.resize(id, x0, y0, x1, y1)
-	placeframe(id)
-end
-
-local function raise(id)
-	local t = win[id]
-	if t.frame and not t.full then wm.raise(t.frame) end
-	if not t.shade then wm.raise(id) end
+	dress(id)
 end
 
 local function layers()	-- those always on top stay there
 	for _, w in ipairs(wm.windows()) do
 		local t = win[w.id]
-		if t and t.above and visible(w.id) then raise(w.id) end
+		if t and t.above and visible(w.id) then wm.raise(w.id) end
 	end
 	for _, w in ipairs(wm.windows()) do
 		local t = win[w.id]
-		if t and t.below then
-			wm.lower(w.id)
-			if t.frame then wm.lower(t.frame) end
-			if not t.shade then wm.raise(w.id) wm.lower(w.id) wm.lower(t.frame or w.id) end
-		end
+		if t and t.below then wm.lower(w.id) end
 	end
 	if sel and win[sel].full and visible(sel) then wm.raise(sel) end
 end
@@ -171,24 +145,16 @@ local function focus(id, noraise)
 		return publish()
 	end
 	if not cycling then used(id) end
-	if win[id].shade then	-- there is only its title
-		wm.unfocus()
-		if win[id].frame then wm.raise(win[id].frame) end
-	else
-		if win[id].frame and not win[id].full then wm.raise(win[id].frame) end
-		wm.focus(id)
-	end
-	layers()
+	if win[id].shade then wm.unfocus() else wm.focus(id, noraise) end	-- shaded, it is hidden, and shell.lua draws a bar
+	if not noraise then layers() end
 	publish()
 end
 
 -- Show what belongs on the screen; the keyboard goes to id, else to the last used there.
 local function arrange(id)
 	for _, w in ipairs(wm.windows()) do
-		local t, of = win[w.id], framed[w.id]
-		local show
-		if t then show = visible(w.id) and not t.shade
-		elseif of then show = visible(of) and not win[of].full end
+		local t, show = win[w.id], nil
+		if t then show = visible(w.id) and not t.shade end
 		if show ~= nil then
 			if show and w.hidden then wm.wctl(w.id, "show") elseif not show and not w.hidden then wm.hide(w.id) end
 		end
@@ -253,17 +219,9 @@ end
 
 local function shade(id, on)
 	local t = win[id]
-	if not t or not t.frame or t.full or (t.shade or false) == on then return end
-	if on then
-		t.shade = true
-		arrange(id)
-	else
-		local f, w = wm.window(t.frame), wm.window(id)
-		local h = above(w)
-		t.shade = nil
-		put(id, f.x0, f.y0 + h, f.x0 + w.x1 - w.x0, f.y0 + h + w.y1 - w.y0)
-		arrange(id)
-	end
+	if not t or t.full or (t.shade or false) == on then return end
+	t.shade = on or nil
+	arrange(id)
 end
 
 -- how: "full", or where it is tiled; nil: as it was
@@ -280,51 +238,82 @@ local function fit(id, how)
 		end
 		return publish()
 	end
-	local u, b, h = output(w).use, border(), t.frame and above(w) or 0
-	if how == "full" then	-- its borders are off the screen, but for the one over the title
-		put(id, u.x0 - b, u.y0 + h - (t.frame and 0 or b), u.x1 + b, u.y1 + b)
+	local u = output(w).use
+	if how == "full" then put(id, u.x0, u.y0, u.x1, u.y1)
 	else
 		local mx, my = (u.x0 + u.x1) // 2, (u.y0 + u.y1) // 2
 		local x0, y0, x1, y1 = u.x0, u.y0, u.x1, u.y1
 		if how:find("left") then x1 = mx elseif how:find("right") then x0 = mx end
 		if how:find("up") then y1 = my elseif how:find("down") then y0 = my end
-		put(id, x0, y0 + h, x1, y1)
+		put(id, x0, y0, x1, y1)
 	end
 	publish()
 end
 local function maximize(id) if win[id] then fit(id, not win[id].max and "full" or nil) end end
 local function tile(id, how) if win[id] then fit(id, win[id].tile ~= how and how or nil) end end
 
+-- It is about to go with the pointer, at x: one that is maximized or tiled comes off
+local function lift(id, x)
+	local t, w = win[id], wm.window(id)
+	if sel ~= id then focus(id) end
+	t.start = { x0 = w.x0, y0 = w.y0, x1 = w.x1, y1 = w.y1 }
+	if t.max or t.tile then
+		local r = t.back or w
+		local bw, bh = r.x1 - r.x0, r.y1 - r.y0
+		t.max, t.tile, t.back, t.start = nil, nil, nil, r
+		x = math.floor((x or (w.x0 + w.x1) // 2) - bw / 2)
+		put(id, x, w.y0, x + bw, w.y0 + bh)
+		publish()
+	end
+	moving = id
+end
+
 local function drag(id, gesture, b)
 	local t = win[id]
-	if not t or t.full then return end
-	if sel ~= id then focus(id) end
-	if t.shade then
-		if gesture == wm.move and wm.move(t.frame) then moving = id end
-		return
-	end
-	if t.max or t.tile then
-		if gesture ~= wm.move or not t.back then return end
-		-- it comes off, under the pointer
-		local w, r = wm.window(id), t.back
-		local bw, bh = r.x1 - r.x0, r.y1 - r.y0
-		t.max, t.tile, t.back = nil, nil, nil
-		local x = math.floor((b and b.x or (w.x0 + w.x1) // 2) - bw / 2)
-		put(id, x, w.y0, x + bw, w.y0 + bh)
-	end
-	moving = nil
-	if gesture(id) then moving = id end
+	if not t or t.full or t.shade then return end
+	if (t.max or t.tile) and gesture ~= wm.move then return end
+	lift(id, b and b.x)
+	if not gesture(id) then moving = nil end
 end
+
+-- Where a window let go with the pointer there is tiled: at the screen's edges, not between monitors
+local function edgeat(x, y)
+	local function out(px, py) for _, o in ipairs(wm.outputs()) do if px >= o.x0 and px < o.x1 and py >= o.y0 and py < o.y1 then return o end end end
+	local o = out(x, y)
+	if not o then return end
+	local h = o.y1 - o.y0
+	local up, down = y < o.y0 + h // 5, y >= o.y1 - h // 5
+	if x <= o.x0 + 1 and not out(o.x0 - 1, y) then return up and "upleft" or down and "downleft" or "left" end
+	if x >= o.x1 - 2 and not out(o.x1, y) then return up and "upright" or down and "downright" or "right" end
+	if y < math.max(o.use.y0, o.y0 + 2) and not out(x, o.y0 - 1) then return "full" end
+end
+
+wm.on("dragend", function(id, how, x, y)
+	local t = win[id]
+	moving = nil
+	if not t then return end
+	local start = t.start
+	t.start = nil
+	local to = how == "move" and conf["wm.tilemove"] and edgeat(tonumber(x), tonumber(y))
+	if to then
+		t.back = start
+		return fit(id, to)
+	end
+	local w = wm.window(id)
+	local u = output(w).use
+	t.r = { x0 = w.x0, y0 = w.y0, x1 = w.x1, y1 = w.y1 }
+	if w.y0 < u.y0 then put(id, w.x0, u.y0, w.x1, u.y0 + w.y1 - w.y0) else dress(id) end
+	publish()
+end)
 
 -- ---- windows come and go ----
 
 -- A place for a window w by h: where it covers least of the others, or the middle.
 local function findplace(id, w, h)
 	local o = output()
-	local u, k = o.use, scaleat(o.x0, o.y0)
-	local t = math.floor(conf["wm.title"] * k + 0.5)
-	w, h = math.min(w, u.x1 - u.x0), math.min(h, u.y1 - u.y0 - t)
-	local cx, cy = u.x0 + (u.x1 - u.x0 - w) // 2, u.y0 + t + (u.y1 - u.y0 - t - h) // 2
+	local u = o.use
+	w, h = math.min(w, u.x1 - u.x0), math.min(h, u.y1 - u.y0)
+	local cx, cy = u.x0 + (u.x1 - u.x0 - w) // 2, u.y0 + (u.y1 - u.y0 - h) // 2
 	local others = {}
 	for _, q in ipairs(wm.windows()) do
 		if win[q.id] and q.id ~= id and visible(q.id) and not win[q.id].max then others[#others + 1] = q end
@@ -332,18 +321,18 @@ local function findplace(id, w, h)
 	local dialog = w < (u.x1 - u.x0) * 0.45 and h < (u.y1 - u.y0) * 0.45	-- as small as that: in the middle, as Xfce does
 	if #others == 0 or dialog or conf["wm.placement"] == "center" then return cx, cy, cx + w, cy + h end
 	local best, bx, by
-	local xs, ys = { cx, u.x0, u.x1 - w }, { cy, u.y0 + t, u.y1 - h }
+	local xs, ys = { cx, u.x0, u.x1 - w }, { cy, u.y0, u.y1 - h }
 	for _, q in ipairs(others) do
 		xs[#xs + 1], xs[#xs + 2] = q.x1, q.x0 - w
-		ys[#ys + 1], ys[#ys + 2] = q.y1 + t, q.y0 - t - h
+		ys[#ys + 1], ys[#ys + 2] = q.y1, q.y0 - h
 	end
 	for _, x in ipairs(xs) do
 		for _, y in ipairs(ys) do
-			if x >= u.x0 and x + w <= u.x1 and y >= u.y0 + t and y + h <= u.y1 then
+			if x >= u.x0 and x + w <= u.x1 and y >= u.y0 and y + h <= u.y1 then
 				local over = (math.abs(x - cx) + math.abs(y - cy)) / 100	-- else, near the middle
 				for _, q in ipairs(others) do
 					local ox = math.min(x + w, q.x1) - math.max(x, q.x0)
-					local oy = math.min(y + h, q.y1) - math.max(y - t, q.y0 - t)
+					local oy = math.min(y + h, q.y1) - math.max(y, q.y0)
 					if ox > 0 and oy > 0 then over = over + ox * oy end
 				end
 				if not best or over < best then best, bx, by = over, x, y end
@@ -361,76 +350,24 @@ local function findplace(id, w, h)
 end
 
 local count = 0
-local function manage(id, old)
-	if win[id] or framed[id] then return end
+local function manage(id)
 	count = count + 1
-	win[id] = old or { ws = ws, new = true }
-	win[id].n = count
+	win[id] = { ws = ws, new = true, n = count }
 	used(id)
-	waiting = waiting + 1
-	wm.tell("xf9p frame " .. id)
+	dress(id)
 end
 
 wm.on("new", function(id)
 	if win[id] then return end
-	if waiting > 0 then	-- shell.lua says whether it is one of its own
-		maybe[id] = true
-		return
-	end
 	manage(id)
 	focus(id)
 end)
 
--- what came meanwhile and isn't a title bar
-local function settle()
-	if waiting > 0 then return end
-	local new
-	for id in pairs(maybe) do
-		if wm.window(id) and not framed[id] then
-			manage(id)
-			new = math.max(new or 0, id)
-		end
-	end
-	maybe = {}
-	if new then focus(new) end
-end
-
-local function frame(rest)	-- shell.lua: "FRAME WINDOW", or "0 WINDOW": it can't
-	local f, id = rest:match("^(%d+) (%d+)")
-	f, id = tonumber(f), tonumber(id)
-	if not f then return end
-	waiting = math.max(0, waiting - 1)
-	maybe[f] = nil
-	if f ~= 0 and wm.window(f) then
-		if win[id] then
-			if win[id].frame then framed[win[id].frame] = nil end
-			framed[f], win[id].frame = id, f
-			if win[id].max or win[id].tile then
-				local how = win[id].max and "full" or win[id].tile
-				if win[id].new then win[id].back = nil end
-				fit(id, how)
-			end
-			placeframe(id)
-			arrange(sel)
-		else
-			wm.delete(f)
-		end
-	end
-	settle()
-end
-
 wm.on("close", function(id)
-	if framed[id] then	-- shell.lua is gone, perhaps
-		if win[framed[id]] then win[framed[id]].frame = nil end
-		framed[id] = nil
-		return
-	end
-	maybe[id] = nil
 	local t = win[id]
 	if not t then return end
 	win[id] = nil
 	for i, x in ipairs(recent) do if x == id then table.remove(recent, i) break end end
-	if t.frame then wm.tell("xf9p unframe " .. t.frame) end
 	if sel == id then sel = nil end
 	if moving == id then moving = nil end
 	arrange(sel)
@@ -449,36 +386,35 @@ wm.on("full", function(id, on)
 	local t = win[id]
 	if not t then return end
 	t.full = on == 1 or nil
-	if not t.full then placeframe(id) end
 	arrange(id)
 end)
 
 wm.on("geom", function(id, x0, y0, x1, y1)
 	local t = win[id]
-	if framed[id] or not t or t.full then return end
+	if not t or t.full then return end
 	local r = t.r
 	if r and r.x0 == x0 and r.y0 == y0 and r.x1 == x1 and r.y1 == y1 then return end	-- we did that
 	if moving == id then
 		t.r = { x0 = x0, y0 = y0, x1 = x1, y1 = y1 }
-		return placeframe(id)
+		return
 	end
 	if t.max or t.tile then return fit(id, t.max and "full" or t.tile) end
 	if t.new then	-- it chose its size: now it can be placed
 		t.new = nil
-		return put(id, findplace(id, x1 - x0, y1 - y0))
+		put(id, findplace(id, x1 - x0, y1 - y0))
+		return publish()
 	end
 	-- its title stays where it can be had
 	local u = output{ x0 = x0, y0 = y0, x1 = x1, y1 = y1 }.use
-	local least = u.y0 + (t.frame and above{ x0 = x0, y0 = y0, x1 = x1, y1 = y1 } or 0)
-	if y0 < least then return put(id, x0, least, x1, y1 + least - y0) end
+	if y0 < u.y0 then return put(id, x0, u.y0, x1, y1 + u.y0 - y0) end
 	t.r = { x0 = x0, y0 = y0, x1 = x1, y1 = y1 }
-	placeframe(id)
+	dress(id)
 	publish()
 end)
 
 wm.on("output", function()
 	for id, t in pairs(win) do
-		if t.max or t.tile then fit(id, t.max and "full" or t.tile) else placeframe(id) end
+		if t.max or t.tile then fit(id, t.max and "full" or t.tile) else dress(id) end
 	end
 	publish()
 end)
@@ -487,64 +423,26 @@ wm.onplace(function(w, h) return findplace(nil, w, h) end)
 
 -- ---- the mouse ----
 
-local pressed, when = nil, 0
-
--- Which part of a title bar: "button", or "title"
-local function titlepart(b, id)
-	local f = wm.window(b.id)
-	local k = scaleat(b.x, b.y)
-	local cell = conf["wm.title"] * k
-	local left, right = conf["wm.buttons"]:match("^([^|]*)|?(.*)$")
-	local x = b.x - f.x0 - border()
-	if x < #left * cell or b.x >= f.x1 - border() - #right * cell then return "button" end
-	return "title"
-end
-
+-- Presses in a title bar are shell.lua's, which asks: do lift, max, winmenu...
 wm.onbutton(function(b)
 	moving = nil
 	if b.where == "background" then return true end	-- the desktop is a panel
-	local id = framed[b.id]
-	if not id then
-		if not win[b.id] then return false end
-		if b.where == "border" then
-			drag(b.id, b.buttons == wm.B1 and wm.edge or wm.move)
-			return true
-		end
-		if b.id ~= wm.current() then focus(b.id) end
-		return false	-- the click goes on to the program
-	end
-	if b.buttons & wm.B3 ~= 0 then
-		focus(id)
-		wm.tell(("xf9p winmenu %d %d %d"):format(id, b.x, b.y))
+	if not win[b.id] then return false end
+	if b.where == "border" then
+		drag(b.id, b.buttons == wm.B1 and wm.edge or wm.move, b)
 		return true
 	end
-	if b.buttons & wm.B2 ~= 0 then
-		wm.lower(id) wm.lower(b.id) publish()
-		return true
-	end
-	local w = wm.window(b.id)
-	if b.where == "border" and b.y > w.y0 + border() or b.where == "border" and not win[id].max and b.y <= w.y0 + 1 then
-		drag(id, wm.edge)
-		return true
-	end
-	if titlepart(b, id) == "button" then
-		-- shell.lua does it when the button is let go, so it has to have the click
-		if sel ~= id then focus(id) end
-		wm.focus(b.id)
-		if not win[id].shade then wm.raise(id) end
-		return false
-	end
-	local t = now()
-	if pressed == id and t - when < 350 then
-		pressed = nil
-		local what = conf["wm.double"]
-		if what == "maximize" then maximize(id) elseif what == "shade" then shade(id, not win[id].shade) elseif what == "hide" then minimize(id) end
-		return true
-	end
-	pressed, when = id, t
-	-- one that is maximized comes off only when it is dragged with alt: a click mustn't do it
-	if win[id].max then focus(id) else drag(id, wm.move) end
-	return true
+	-- where the focus follows the pointer it can be current, and under others
+	if b.id ~= sel or conf["wm.focus"] == "follow" then focus(b.id) end
+	return false	-- the click goes on to the program
+end)
+
+local raiser
+wm.on("enter", function(id)
+	if conf["wm.focus"] ~= "follow" or id == sel or not win[id] or cycling or moving then return end
+	focus(id, true)
+	wm.cancel(raiser)
+	raiser = conf["wm.raise"] > 0 and wm.after(conf["wm.raise"], function() if sel == id then focus(id) end end) or nil
 end)
 
 -- ---- alt-tab ----
@@ -582,7 +480,7 @@ local function command(s)	-- one of ours by its name, or the shell's
 	if not name then return end
 	if name == "menu" then return wm.tell("xf9p appmenu") end
 	if name == "lock" then return wm.lock() end
-	if name == "xkill" then return wm.pick(function(id) id = framed[id] or id if id then wm.delete(id) end end) end
+	if name == "xkill" then return wm.pick(function(id) if id then wm.delete(id) end end) end
 	if name == "display" then return wm.spawn(mine("settings", "display")) end
 	if name == "terminal" then return wm.spawn((conf["app.terminal"] ~= "" and conf["app.terminal"] or "sh " .. quote(here .. "/terminal.sh")) .. " " .. args) end
 	if name == "browser" then return wm.spawn((conf["app.browser"] ~= "" and conf["app.browser"] or "sh " .. quote(here .. "/browser.sh")) .. " " .. args) end
@@ -603,9 +501,9 @@ end
 
 local keys	-- below
 local function look()
-	local k = frames[conf.theme] or frames.Greybird
+	local k = borders[conf.theme] or borders.Greybird
 	local o = math.max(20, math.min(100, conf["wm.opacity"])) / 100
-	wm.style{ border = border(), active = k, inactive = k, background = conf["desk.color"], alpha = true, radius = 0, shadow = 0, blur = 0,
+	wm.style{ border = border(), active = k[1], inactive = k[2], background = conf["desk.color"], alpha = true, radius = 0, shadow = 0, blur = 0,
 		anim = conf["wm.anim"], opacity = { 1, o } }
 end
 
@@ -640,33 +538,22 @@ local done = {
 	layer = function(rest) local id, what = rest:match("^(%d+) (%a+)$") if what == "above" or what == "below" then flip(tonumber(id), what) end end,
 	tile = function(rest) local id, how = rest:match("^(%d+) (%a+)$") if id then tile(tonumber(id), how) end end,
 	send = function(rest) local id, n = rest:match("^(%d+) (%d+)$") send(id, n) end,
-	refocus = function() if sel then focus(sel) end end,	-- a title bar had the keyboard
-	desktop = showdesktop, tabbed = cycled, frame = frame,
+	lift = function(rest) local id, x = rest:match("^(%d+) (%-?%d+)$") if win[tonumber(id)] then lift(tonumber(id), tonumber(x)) end end,	-- shell.lua drags it by its title
+	lower = function(id) id = current(id) if id then wm.lower(id) publish() end end,
+	place = function(rest)	-- a shaded one
+		local id, x, y = rest:match("^(%d+) (%-?%d+) (%-?%d+)$")
+		id, x, y = tonumber(id), tonumber(x), tonumber(y)
+		local w = win[id] and wm.window(id)
+		if w then win[id].max, win[id].tile = nil, nil put(id, x, y, x + w.x1 - w.x0, y + w.y1 - w.y0) publish() end
+	end,
+	desktop = showdesktop, tabbed = cycled,
 	run = command, config = function() configure() wm.tell("xf9p config") for id in pairs(win) do
-		if win[id].max or win[id].tile then fit(id, win[id].max and "full" or win[id].tile) else placeframe(id) end end arrange(sel) last = nil publish() end,
+		if win[id].max or win[id].tile then fit(id, win[id].max and "full" or win[id].tile) else dress(id) end end arrange(sel) last = nil publish() end,
 	tell = function(s) wm.tell(s) end,
 	reload = wm.reload, quit = wm.quit,
 	-- p9session's: ours are in our settings
 	settings = function() end, wallpaper = function() end,
 }
-
--- shell.lua is here, or here again: it has no title bars yet
-function done.shell()
-	waiting, maybe = 0, {}
-	for _, w in ipairs(wm.windows()) do
-		if not win[w.id] and not framed[w.id] then
-			count = count + 1
-			win[w.id] = { ws = ws, n = count }
-			used(w.id)
-		end
-	end
-	for id, t in pairs(win) do
-		t.frame = nil
-		waiting = waiting + 1
-		wm.tell("xf9p frame " .. id)
-	end
-	framed = {}
-end
 
 wm.on("do", function(text)
 	local name, rest = text:match("^(%S+)%s*(.-)%s*$")
@@ -695,18 +582,18 @@ function keys()
 	bind("alt-f5", cur(flip, "stick"))
 	bind("alt-f6", cur(flip, "stick"))
 	-- there is no button down then, so the next press says which
-	bind("alt-f7", function() wm.pick(function(id) id = framed[id] or id if id then drag(id, wm.move) end end, true) end)
-	bind("alt-f8", function() wm.pick(function(id) id = framed[id] or id if id then drag(id, wm.edge) end end, true) end)
+	bind("alt-f7", function() wm.pick(function(id) if id then drag(id, wm.move) end end, true) end)
+	bind("alt-f8", function() wm.pick(function(id) if id then drag(id, wm.edge) end end, true) end)
 	bind("alt-f9", cur(minimize))
 	bind("alt-f10", cur(maximize))
 	bind("alt-f11", cur(function(id) wm.full(id) end))
 	bind("alt-f12", cur(flip, "above"))
 	bind("alt-space", cur(function(id)
-		local w = wm.window(win[id].frame or id)
-		wm.tell(("xf9p winmenu %d %d %d"):format(id, w.x0 + border(), w.y0 + above(w)))
+		local w = wm.window(id)
+		wm.tell(("xf9p winmenu %d %d %d"):format(id, w.x0 + border(), w.y0 + border() + (win[id].head or 0)))
 	end))
 	bind("alt-pgup", cur(focus))
-	bind("alt-pgdown", cur(function(id) wm.lower(id) if win[id].frame then wm.lower(win[id].frame) end publish() end))
+	bind("alt-pgdown", cur(function(id) wm.lower(id) publish() end))
 	bind("ctl-alt-d", showdesktop)
 	bind("super-d", showdesktop)
 	for k, how in pairs{ left = "left", right = "right", up = "up", down = "down", home = "upleft", pgup = "upright", ["end"] = "downleft", pgdown = "downright" } do
@@ -723,10 +610,9 @@ function keys()
 	bind("ctl-alt-shift-right", function() send(nil, ws + 1, true) end)
 	bind("swipe3-left", function() view(ws + 1) end)
 	bind("swipe3-right", function() view(ws - 1) end)
-	local function client(b) return framed[b.id] or b.id end
-	bind("alt-button1", function(b) if b.id == 0 then return false end drag(client(b), wm.move, b) end)
-	bind("alt-button2", function(b) if b.id == 0 then return false end local id = client(b) wm.lower(id) if win[id] and win[id].frame then wm.lower(win[id].frame) end publish() end)
-	bind("alt-button3", function(b) if b.id == 0 then return false end drag(client(b), wm.edge) end)
+	bind("alt-button1", function(b) if b.id == 0 then return false end drag(b.id, wm.move, b) end)
+	bind("alt-button2", function(b) if b.id == 0 then return false end wm.lower(b.id) publish() end)
+	bind("alt-button3", function(b) if b.id == 0 then return false end drag(b.id, wm.edge) end)
 	for k, l in pairs{ volumeup = "volume up", volumedown = "volume down", mute = "volume mute", micmute = "mic mute", brightnessup = "brightness up", brightnessdown = "brightness down" } do
 		bind(k, function() wm.tell("level " .. l) end)
 	end
@@ -748,7 +634,6 @@ if again then
 	ws = math.min(tonumber(old:match('^{"ws":(%d+)')) or 1, conf["ws.count"])
 	for w in old:match('"windows":%[(.*)%]}$'):gmatch('{"id":.-}') do
 		local id = tonumber(w:match('^{"id":(%d+)'))
-		local f = tonumber(w:match('"frame":(%d+)'))
 		if wm.window(id) then
 			local t = { ws = math.min(tonumber(w:match('"ws":(%d+)')) or 1, conf["ws.count"]), n = tonumber(w:match('"n":(%d+)')) }
 			local rest = w:gsub('"label":".-",', "")
@@ -759,10 +644,10 @@ if again then
 			count = math.max(count, t.n or 0)
 			t.n = t.n or count
 			used(id)
-			if f and f ~= 0 and wm.window(f) then t.frame, framed[f] = f, id end
 		end
 	end
 end
+for id in pairs(win) do dress(id) end
 arrange(wm.current())
 
 if not again then

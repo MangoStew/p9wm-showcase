@@ -1,8 +1,8 @@
 -- Mousepad: the text editor.
 --	p9ui mousepad.lua [FILE...]
 -- ctrl-n, ctrl-o, ctrl-s, ctrl-w; ctrl-z, ctrl-y; ctrl-x, ctrl-c, ctrl-v, ctrl-a; ctrl-f find, ctrl-r replace,
--- ctrl-g a line. Drag to mark, twice for a word. p9ui doesn't tell shift with the arrows: f8 (or ctrl-space)
--- begins a mark there, and the arrows make it longer.
+-- ctrl-g a line. Drag to mark, or shift with a click or the arrows; twice for a word. ctrl with the
+-- arrows goes by words, with home and end to the ends of the text.
 local xf = dofile((arg[0]:match("^(.*)/") or ".") .. "/xf.lua")
 local quote, floor, max, min = xf.quote, math.floor, math.max, math.min
 local docs, cur, a = {}, 1, nil
@@ -64,11 +64,10 @@ end
 -- ---- edits: all of them replace whole lines, so undo is one thing ----
 
 local function mark(d)	-- what is marked, in order: line, byte, line, byte
-	if not d.my then return end
-	local y0, x0, y1, x1 = d.my, d.mx, d.y, d.x
-	if y0 > y1 or y0 == y1 and x0 > x1 then y0, x0, y1, x1 = y1, x1, y0, x0 end
-	if y0 == y1 and x0 == x1 then return end
-	return y0, x0, y1, x1
+	if not d.my or d.my == d.y and d.mx == d.x then return end
+	-- not by a swap of the four: gopher-lua gets that wrong
+	if d.my > d.y or d.my == d.y and d.mx > d.x then return d.y, d.x, d.my, d.mx end
+	return d.my, d.mx, d.y, d.x
 end
 
 local function swap(d, y0, y1, new)	-- lines y0 to y1 for others; the old ones
@@ -99,7 +98,7 @@ local function change(d, y0, y1, new, y, x, kind)
 		if #d.undo > 500 then table.remove(d.undo, 1) end
 	end
 	d.redo = {}
-	d.y, d.x, d.my, d.marking, d.show = y, x, nil, nil, true
+	d.y, d.x, d.my, d.show = y, x, nil, true
 	retitle()
 end
 local function undo(d, from, to)
@@ -413,11 +412,11 @@ local function menus()
 		{ "Edit", editmenu },
 		{ "Search", function() return { { "Find", openbar("find"), icon = "find", key = "Ctrl+F" }, { "Find Next", act(function(d) search(d) end), key = "F3" }, { "Find Previous", act(function(d) search(d, true) end) }, { "Find and Replace...", openbar("replace"), key = "Ctrl+R" }, "-", { "Go to...", openbar("line"), key = "Ctrl+G" } } end },
 		{ "View", function() return { { "Line Numbers", function() xf.save("editor.numbers", not c["editor.numbers"]) end, check = c["editor.numbers"] }, { "Auto Indent", function() xf.save("editor.indent", not c["editor.indent"]) end, check = c["editor.indent"] }, "-",
-			{ "Larger Text", function() xf.save("editor.size", min(40, c["editor.size"] + 1)) end, icon = "zoom-in" }, { "Smaller Text", function() xf.save("editor.size", max(8, c["editor.size"] - 1)) end, icon = "zoom-out" }, { "Normal Size", function() xf.save("editor.size", nil) end }, "-",
+			{ "Larger Text", function() xf.save("editor.size", min(40, c["editor.size"] + 1)) end, icon = "zoom-in", key = "Ctrl++" }, { "Smaller Text", function() xf.save("editor.size", max(8, c["editor.size"] - 1)) end, icon = "zoom-out", key = "Ctrl+-" }, { "Normal Size", function() xf.save("editor.size", nil) end }, "-",
 			{ "Tab Width", sub = { { "2", function() xf.save("editor.tab", 2) end, radio = c["editor.tab"] == 2 }, { "4", function() xf.save("editor.tab", 4) end, radio = c["editor.tab"] == 4 }, { "8", function() xf.save("editor.tab", 8) end, radio = c["editor.tab"] == 8 } } } } end },
 		{ "Document", function() local t = { { "Statistics...", act(stats) }, { "Line Ending", sub = { { "Unix (LF)", act(function(d) if d.crlf then d.crlf = false versions = versions + 1 d.n = versions retitle() end end), radio = not D().crlf }, { "DOS/Windows (CR LF)", act(function(d) if not d.crlf then d.crlf = true versions = versions + 1 d.n = versions retitle() end end), radio = D().crlf } } }, "-" }
 			for i, d in ipairs(docs) do t[#t + 1] = { short(d), function() cur = i retitle() a:redraw() end, radio = i == cur } end return t end },
-		{ "Help", function() return { { "Contents", function() xf.ask{ title = "Mousepad", icon = "editor", head = "Keys", text = "F8 (or ctrl-space) begins a mark, the arrows make it longer; a drag or two clicks do, too.\nctrl-f find, f3 the next, ctrl-r replace, ctrl-g a line\nctrl-d the line again" } end }, { "About", function() xf.run("settings about") end, icon = "about" } } end },
+		{ "Help", function() return { { "Contents", function() xf.ask{ title = "Mousepad", icon = "editor", head = "Keys", text = "shift with the arrows or a click marks, as a drag and two clicks do; ctrl with the arrows goes by words.\nctrl-f find, f3 the next, ctrl-r replace, ctrl-g a line\nctrl-d the line again" } end }, { "About", function() xf.run("settings about") end, icon = "about" } } end },
 	}
 end
 
@@ -471,12 +470,15 @@ local function draw(u)
 		d.show = nil
 	end
 	d.top = max(0, min(d.top, #d.lines - rows))
-	local function wheel(k) d.top = max(0, min(#d.lines - rows, d.top + 3 * k)) a:redraw() end
+	local function wheel(k, m)
+		if m.ctrl then return xf.save("editor.size", max(8, min(40, xf.conf["editor.size"] - k))) end
+		d.top = max(0, min(#d.lines - rows, d.top + 3 * k)) a:redraw() end
 	local id = "text"
-	u:at(0, y, u.w - 13, bottom - y, { wheel = wheel, press = function(px, py)
-		a.entry = nil
+	u:at(0, y, u.w - 13, bottom - y, { wheel = wheel, press = function(px, py, m)
+		a.entry, a.dragged = nil, m.shift
+		if m.shift and not d.my then d.my, d.mx = d.y, d.x end
 		d.y, d.x = at(px, py)
-		d.my, d.mx, d.marking, a.dragged = d.y, d.x, nil, nil
+		if not m.shift then d.my, d.mx = d.y, d.x end
 	end, drag = function(px, py)
 		d.y, d.x = at(px, py)
 		if py < y then d.top = max(0, d.top - 1) elseif py > bottom then d.top = d.top + 1 end
@@ -529,15 +531,16 @@ local function draw(u)
 	end
 	u:scroll(u.w - 13, y, bottom - y, #d.lines, rows, d.top, function(t) d.top = t end)
 	c:line(0, u.h - 23.5, u.w, u.h - 23.5, { color = theme.border })
-	u:text(10, u.h - 11, a.said or d.marking and "Marking: move, then cut or copy; escape ends it" or d.name and xf.short(d.name) or "", { width = u.w - 230, color = theme.dim })
+	u:text(10, u.h - 11, a.said or d.name and xf.short(d.name) or "", { width = u.w - 230, color = theme.dim })
 	u:text(u.w - 12, u.h - 11, ("%sLine: %d  Column: %d"):format(d.crlf and "CRLF   " or "", d.y, column(d.lines[d.y], d.x) + 1), { align = "right" })
 end
 
-local function key(k)
+local function key(k, m)
 	local d = D()
 	a.said = nil
 	local always = { ["ctrl-s"] = save, ["ctrl-n"] = function() adddoc(new()) end, ["ctrl-o"] = openfile, ["ctrl-w"] = function() close() end, ["ctrl-q"] = function() a:close() end,
-		["ctrl-f"] = openbar("find"), ["ctrl-r"] = openbar("replace"), ["ctrl-g"] = openbar("line"), f3 = function() a.said = not search(d) and "Not found" or nil end }
+		["ctrl-f"] = openbar("find"), ["ctrl-r"] = openbar("replace"), ["ctrl-g"] = openbar("line"), ["ctrl-h"] = openbar("replace"), ["ctrl-0"] = function() xf.save("editor.size", nil) end,
+		["ctrl-+"] = function() xf.save("editor.size", min(40, xf.conf["editor.size"] + 1)) end, ["ctrl-="] = function() xf.save("editor.size", min(40, xf.conf["editor.size"] + 1)) end, ["ctrl--"] = function() xf.save("editor.size", max(8, xf.conf["editor.size"] - 1)) end, f3 = function() a.said = not search(d, m.shift) and "Not found" or nil end }
 	if always[k] then always[k](d) return true end
 	if a.entry then
 		if k == "escape" then bar, a.entry = nil, nil return true end
@@ -545,14 +548,26 @@ local function key(k)
 	end
 	local l = d.lines[d.y]
 	local y, x = d.y, d.x
-	if k == "left" then if x > 0 then x = before(l, x) elseif y > 1 then y = y - 1 x = #d.lines[y] end
+	local goes = k == "left" or k == "right" or k == "up" or k == "down" or k == "home" or k == "end" or k == "pageup" or k == "pagedown"
+	if goes and m.shift and not d.my then d.my, d.mx = y, x end
+	local function unmark() if not m.shift then d.my = nil end end
+	local function is(b) return l:sub(b, b):match("[%w_\128-\255]") ~= nil end
+	if m.ctrl and k == "home" then y, x = 1, 0
+	elseif m.ctrl and k == "end" then y, x = #d.lines, #d.lines[#d.lines]
+	elseif m.ctrl and k == "left" and x > 0 then
+		while x > 0 and not is(x) do x = x - 1 end
+		while x > 0 and is(x) do x = x - 1 end
+	elseif m.ctrl and k == "right" and x < #l then
+		while x < #l and not is(x + 1) do x = x + 1 end
+		while x < #l and is(x + 1) do x = x + 1 end
+	elseif k == "left" then if x > 0 then x = before(l, x) elseif y > 1 then y = y - 1 x = #d.lines[y] end
 	elseif k == "right" then if x < #l then x = behind(l, x) elseif y < #d.lines then y, x = y + 1, 0 end
 	elseif k == "up" or k == "down" or k == "pageup" or k == "pagedown" then
 		local col = d.want or column(l, x)
 		y = max(1, min(#d.lines, y + ({ up = -1, down = 1, pageup = -rows, pagedown = rows })[k]))
 		x = byteat(d.lines[y], col)
 		d.y, d.x, d.show, d.want = y, x, true, col
-		if not d.marking then d.my = nil end
+		unmark()
 		return true
 	elseif k == "home" then local s = #l:match("^%s*") x = x == s and 0 or s
 	elseif k == "end" then x = #l
@@ -560,12 +575,12 @@ local function key(k)
 	d.want = nil
 	if y then
 		d.y, d.x, d.show = y, x, true
-		if not d.marking then d.my = nil end
+		unmark()
 		return true
 	end
-	if k == "0x0" or k == "ctrl-space" or k == "ctrl-@" or k == "f8" then d.marking = not d.marking or nil if d.marking then d.my, d.mx = d.y, d.x else d.my = nil end
-	elseif k == "escape" then d.marking, d.my = nil, nil bar = nil
+	if k == "escape" then d.my = nil bar = nil
 	elseif k == "return" then insert(d, "\n" .. (xf.conf["editor.indent"] and l:sub(1, d.x):match("^[ \t]*") or ""))
+	elseif k == "tab" and m.shift then unindent()
 	elseif k == "tab" then local y0, _, y1 = mark(d) if y0 and y1 > y0 then indent() else insert(d, "\t", "type") end
 	elseif k == "backspace" then
 		if mark(d) then insert(d, "")
@@ -576,7 +591,7 @@ local function key(k)
 		elseif d.x < #l then change(d, d.y, d.y, { l:sub(1, d.x) .. l:sub(behind(l, d.x) + 1) }, d.y, d.x, "type")
 		elseif d.y < #d.lines then change(d, d.y, d.y + 1, { l .. d.lines[d.y + 1] }, d.y, d.x) end
 	elseif k == "ctrl-z" then undo(d, d.undo, d.redo) elseif k == "ctrl-y" then undo(d, d.redo, d.undo)
-	elseif k == "ctrl-a" then selectall(d) elseif k == "ctrl-c" then copy(d) d.marking = nil elseif k == "ctrl-x" then if copy(d) then insert(d, "") end elseif k == "ctrl-v" then paste(d)
+	elseif k == "ctrl-a" then selectall(d) elseif k == "ctrl-c" then copy(d) elseif k == "ctrl-x" then if copy(d) then insert(d, "") end elseif k == "ctrl-v" then paste(d)
 	elseif k == "ctrl-d" then change(d, d.y, d.y, { l, l }, d.y + 1, d.x)
 	elseif k == "space" then insert(d, " ", "type")
 	elseif k:match("^[\32-\126]$") or k:match("^[\194-\244][\128-\191]+$") then insert(d, k, "type")

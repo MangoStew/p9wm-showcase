@@ -6,11 +6,14 @@ return {
 	["wm.border"] = 3, ["wm.title"] = 25, ["wm.buttons"] = "O|SHMC",	-- menu, stick, shade, hide, maximize, close
 	["wm.titlealign"] = "center", ["wm.double"] = "maximize",	-- or shade, hide, nothing
 	["wm.placement"] = "smart",	-- or center
+	["wm.focus"] = "click",	-- or follow: the window that the pointer goes into
+	["wm.raise"] = 0,	-- that one comes up after so many ms; 0: it does not
+	["wm.tilemove"] = true,	-- dragged to an edge of the screen, it is tiled
 	["wm.cyclehidden"] = true, ["wm.cycleall"] = false, ["wm.wrap"] = false, ["wm.opacity"] = 100, ["wm.anim"] = 0,
 	["ws.count"] = 4, ["ws.names"] = "",
 
 	["panel.position"] = "top", ["panel.size"] = 28, ["panel.clock"] = "%d %b, %H:%M", ["panel.labels"] = true, ["panel.allworkspaces"] = false,
-	["panel.menu"] = "Applications", ["panel.battery"] = true, ["panel.volume"] = true, ["panel.network"] = true, ["panel.clipman"] = true,
+	["panel.menu"] = "Applications", ["panel.battery"] = true, ["panel.volume"] = true, ["panel.network"] = true, ["panel.clipman"] = true, ["panel.tray"] = true,
 	["dock"] = true, ["dock.size"] = 48, ["dock.hide"] = "intelligently",	-- or never, always
 	["dock.items"] = "show-desktop | terminal thunar browser appfinder | home",	-- or a desktop file's name: firefox.desktop
 

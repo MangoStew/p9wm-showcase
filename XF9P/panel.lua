@@ -159,6 +159,28 @@ local function byplace(p, x, items, width)
 	xf.menu{ out = o, x = x, y = p.top and s or o.h - s, up = not p.top, items = items, width = width, done = function() p.menuopen = nil p:redraw() end }
 end
 
+-- ---- the tray: /wm/tray, by p9session ----
+
+local tray = {}
+local function trayact(what, it)	-- where the pointer is, for what the program opens
+	local sx, sy = wm.read("pointer"):match("%S+ %S+ %S+ (%S+) (%S+)")
+	pcall(wm.write, "tray/ctl", ("%s %d %s %s"):format(what, it.id, sx, sy))
+end
+local function traymenu(p, it, x)
+	if not it.menu then return trayact("menu", it) end
+	local ok, l = pcall(function() return json(wm.read("tray/" .. it.id .. "/menu")) end)
+	if not ok or type(l) ~= "table" or #l == 0 then return end
+	local function entries(l2)
+		local t = {}
+		for i, e in ipairs(l2) do
+			t[i] = e.line and "-" or { e.label, function() pcall(wm.write, "tray/ctl", ("choose %d %d"):format(it.id, e.id)) end,
+				off = e.off, check = e.check, radio = e.radio, sub = e.sub and entries(e.sub) }
+		end
+		return t
+	end
+	byplace(p, x, entries(l))
+end
+
 local function appmenu(p)
 	local by, t = {}, {}
 	for _, a in ipairs(xf.apps()) do
@@ -332,6 +354,22 @@ local function draw(p, c)
 	if conf["panel.clipman"] then
 		small("clip", "clipboard", nil, "Clipboard")
 		p.do_.clip = { press = popmenu(x - 150, "clip", clipmenu, 260) }
+	end
+	-- other programs' icons
+	for i = conf["panel.tray"] and #tray or 0, 1, -1 do
+		local it = tray[i]
+		local k = "tray" .. it.id
+		right(cell)
+		part(x, cell, k, {
+			press = function(px, _, b) if b == 1 and it.onlymenu then traymenu(p, it, px) end end,
+			click = function() if not it.onlymenu then trayact("click", it) end end,
+			middle = function() trayact("middle", it) end, right = function(px) traymenu(p, it, px) end,
+			wheel = function(d) pcall(wm.write, "tray/ctl", ("scroll %d %d"):format(it.id, d * 120)) end,
+		}, it.tip ~= "" and it.tip:match("[^\n]*") or it.title ~= "" and it.title or it.name)
+		if it.icon == "" or not c:image(x + (cell - 18) / 2, mid - 9, 18, 18, it.icon) then
+			c:text(x + cell / 2, mid, (xf.chars(it.title ~= "" and it.title or it.name)[1] or "?"):upper(), { size = size, color = ink, align = "center" })
+		end
+		if it.urgent then c:circle(x + cell - 5, mid - 7, 3, { color = theme.urgent }) end
 	end
 	-- the pager: each workspace with its windows, small
 	local o = p.out
@@ -577,6 +615,20 @@ xf.listen(function(what, rest)
 		elseif rest:sub(1, 17) == "tell level volume" then after(250, function() vol = volume() redraw() end) end
 	end
 end)
+if xf.conf["panel.tray"] then
+	wm.follow("tray/event", function(l)
+		local function at(id) for i, it in ipairs(tray) do if it.id == id then return i end end end
+		if not l then for i = #tray, 1, -1 do tray[i] = nil end	-- it starts anew
+		elseif l:sub(1, 5) == "item " then
+			local it = json(l:sub(6))
+			tray[at(it.id) or #tray + 1] = it
+		else
+			local i = at(tonumber(l:match("^gone (%d+)$")))
+			if i then table.remove(tray, i) end
+		end
+		redraw()
+	end)
+end
 xf.readstate()
 monitors()
 after(50, slow)

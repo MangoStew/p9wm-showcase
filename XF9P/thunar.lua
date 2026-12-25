@@ -1,6 +1,6 @@
 -- Thunar: the file manager.
 --	p9ui thunar.lua [DIR | trash: | --properties FILE | --bulk-rename FILE...]
---	ctrl-l the place, ctrl-n a folder, f6 icons, f7 list, f8 compact, f9 hidden ones, ctrl-f find
+--	ctrl-l the place, ctrl-n a folder, ctrl-1 icons, ctrl-2 list, ctrl-3 compact, ctrl-h hidden ones, ctrl-f find
 --	ctrl-t a tab, ctrl-w close it, f2 rename, delete to the trash, backspace up
 local xf = dofile((arg[0]:match("^(.*)/") or ".") .. "/xf.lua")
 local kinds = dofile(xf.dir .. "/kinds.lua")(xf)
@@ -227,7 +227,7 @@ local function load(t, keep)
 		t.files = kinds.list(d, xf.conf["files.hidden"])
 	end
 	sortfiles(t)
-	if not keep then t.sel, t.cur, t.s = {}, nil, {} end
+	if not keep then t.sel, t.cur, t.s, t.from = {}, nil, {}, nil end
 	cutnow = kinds.cutfiles()
 	if a then a:set{ title = title() } a:redraw() end
 end
@@ -376,7 +376,7 @@ local function filemenu(x, y)
 			{ "Paste", function() kinds.paste(here, reload) end, icon = "paste", key = "Ctrl+V", off = not kinds.canpaste() or intrash() }, "-",
 			intrash() and { "Empty Trash", function() kinds.emptytrash(true, reload) end, icon = "trash", off = #t.files == 0 }
 				or { "Open Terminal Here", function() spawn("cd " .. quote(here) .. "; " .. xf.terminal()) end, icon = "terminal" }, "-",
-			{ "Zoom In", function() xf.save("files.zoom", min(128, xf.conf["files.zoom"] + 16)) end, icon = "zoom-in" }, { "Zoom Out", function() xf.save("files.zoom", max(16, xf.conf["files.zoom"] - 16)) end, icon = "zoom-out" }, "-",
+			{ "Zoom In", function() xf.save("files.zoom", min(128, xf.conf["files.zoom"] + 16)) end, icon = "zoom-in", key = "Ctrl++" }, { "Zoom Out", function() xf.save("files.zoom", max(16, xf.conf["files.zoom"] - 16)) end, icon = "zoom-out", key = "Ctrl+-" }, "-",
 			{ "Properties...", function() properties(here) end, icon = "about" },
 		}
 	end
@@ -436,15 +436,15 @@ local function menus()
 			{ "Select All Files", function() selectall() a:redraw() end, key = "Ctrl+A" }, { "Select by Pattern...", pattern, key = "Ctrl+S" }, { "Invert Selection", function() invert() a:redraw() end }, "-",
 			{ "Rename...", rename, key = "F2", off = n }, { "Bulk Rename...", function() local l = paths() if #l == 0 then for i, f in ipairs(T().files) do l[i] = f.path end end bulkrename(l, reload) end } } end },
 		{ "View", function() return { { "Reload", reload, key = "Ctrl+R", icon = "restart" }, "-", { "Side Pane", function() xf.save("files.side", c["files.side"] == "places" and "none" or "places") end, check = c["files.side"] == "places", key = "Ctrl+B" },
-			{ "Show Hidden Files", function() xf.save("files.hidden", not c["files.hidden"]) reload() end, check = c["files.hidden"], key = "F9" }, { "Show Thumbnails", function() xf.save("files.thumbs", not c["files.thumbs"]) end, check = c["files.thumbs"] }, "-",
+			{ "Show Hidden Files", function() xf.save("files.hidden", not c["files.hidden"]) reload() end, check = c["files.hidden"], key = "Ctrl+H" }, { "Show Thumbnails", function() xf.save("files.thumbs", not c["files.thumbs"]) end, check = c["files.thumbs"] }, "-",
 			{ "Arrange Items", sub = { sortitem("By Name", "name"), sortitem("By Size", "size"), sortitem("By Type", "type"), sortitem("By Modification Date", "time") } }, "-",
-			{ "View as Icons", function() xf.save("files.view", "icons") end, radio = c["files.view"] == "icons", key = "F6" }, { "View as Detailed List", function() xf.save("files.view", "list") end, radio = c["files.view"] == "list", key = "F7" },
-			{ "View as Compact List", function() xf.save("files.view", "compact") end, radio = c["files.view"] == "compact", key = "F8" }, "-",
+			{ "View as Icons", function() xf.save("files.view", "icons") end, radio = c["files.view"] == "icons", key = "Ctrl+1" }, { "View as Detailed List", function() xf.save("files.view", "list") end, radio = c["files.view"] == "list", key = "Ctrl+2" },
+			{ "View as Compact List", function() xf.save("files.view", "compact") end, radio = c["files.view"] == "compact", key = "Ctrl+3" }, "-",
 			{ "Open With a Single Click", function() xf.save("files.single", not c["files.single"]) end, check = c["files.single"] } } end },
 		{ "Go", function() local t = { { "Open Parent", up, icon = "up", off = T().dir == "/" }, { "Back", back, icon = "back", off = #T().back == 0 }, { "Forward", forward, icon = "forward", off = #T().forward == 0 }, "-", { "Computer", function() go("/") end, icon = "drive" }, { "Home", function() go(xf.home) end, icon = "folder-home" },
 			{ "Desktop", function() os.execute("mkdir -p ~/Desktop") go(xf.home .. "/Desktop") end, icon = "folder-desktop" }, { "Trash", function() go("trash:") end, icon = "trash" }, "-", { "Open Location...", function() editing = true xf.setentry(place, T().dir) place.all = true a.entry = place a:redraw() end, key = "Ctrl+L" }, { "Search for Files...", function() finding.open = true a.entry = finding a:redraw() end, key = "Ctrl+F", icon = "find" } } return t end },
 		{ "Bookmarks", function() local t = { { "Add Bookmark", function() addmark(T().dir) a:redraw() end, icon = "plus" }, "-" } for _, m in ipairs(marks()) do t[#t + 1] = { m[2], function() go(m[1]) end, icon = "folder" } end return t end },
-		{ "Help", function() return { { "Keys...", function() xf.ask{ title = "Thunar", icon = "keyboard", head = "Keys", text = "ctrl-l the location, ctrl-f find, ctrl-t a tab, ctrl-w close it\nf6, f7, f8 the view, f9 hidden files\nbackspace up, f2 rename, f5 reload\nType a name to go to it; drag over empty space to mark several." } end }, { "About", function() xf.run("settings about") end, icon = "about" } } end },
+		{ "Help", function() return { { "Keys...", function() xf.ask{ title = "Thunar", icon = "keyboard", head = "Keys", text = "ctrl-l the location, ctrl-f find, ctrl-t a tab, ctrl-w close it\nctrl-1, ctrl-2, ctrl-3 the view, ctrl-h hidden files\nbackspace up, f2 rename, f5 reload\nType a name to go to it; drag over empty space, or click with ctrl or shift, to mark several.\nDrag files to a folder, another window or the desktop: ctrl copies, shift moves, both link." } end }, { "About", function() xf.run("settings about") end, icon = "about" } } end },
 	}
 end
 
@@ -468,18 +468,34 @@ local function fileicon(u, f, x, y, size)
 	if t and shown < 24 then	-- p9ui keeps 32 pictures; more would be read again each time
 		shown = shown + 1
 		local w, h = size, size
-		if t[1] then	-- a jpeg's size isn't known: it is cut to a square
-			if t[1] > t[2] then h = max(4, size * t[2] / t[1]) else w = max(4, size * t[1] / t[2]) end
-		end
+		if t[1] > t[2] then h = max(4, size * t[2] / t[1]) else w = max(4, size * t[1] / t[2]) end
 		u.c:rect(x + (size - w) / 2 - 1, y + (size - h) / 2 - 1, w + 2, h + 2, { color = theme.border })
-		u.c:image(x + (size - w) / 2, y + (size - h) / 2, w, h, f.path, { cover = not t[1] or nil })
+		u.c:image(x + (size - w) / 2, y + (size - h) / 2, w, h, f.path)
 	else xf.icon(u.c, kinds.icon(f), x, y, size) end
 	if f.link then xf.icon(u.c, "redo", x + size * 0.6, y + size * 0.6, max(9, size * 0.4), theme.fg) end
 	if cutnow[f.path] then u.c:rect(x, y, size, size, { color = theme.base .. "90" }) end
 end
 
 local band
-local function pick(i) local t = T() local f = t.files[i] t.cur = i t.sel = { [f.path] = true } end
+-- ctrl: that one too, or not; shift: all from the last one picked
+local function pick(i, m)
+	local t = T()
+	local f = t.files[i]
+	if m and m.shift and t.from then
+		if not m.ctrl then t.sel = {} end
+		for j = min(t.from, i), min(#t.files, max(t.from, i)) do t.sel[t.files[j].path] = true end
+	elseif m and m.ctrl then t.sel[f.path], t.from = not t.sel[f.path] or nil, i
+	else t.sel, t.from = { [f.path] = true }, i end
+	t.cur = i
+end
+local function givefiles(i)	-- what is dragged from there
+	local t = T()
+	if not t.sel[t.files[i].path] then pick(i) end
+	if intrash() then return end
+	local l = paths()
+	return { type = "files", data = l, label = #l == 1 and t.files[i].name or #l .. " files" }
+end
+local function dropinto(dir) return function(kind, data, m) if kind == "files" then kinds.drop(data, dir, m, reload) end end end
 
 local function twolines(s, w, size)
 	if textwidth(s, { size = size }) <= w then return s end
@@ -509,14 +525,15 @@ local function icons(u, x, y, w, h, compact)
 	end
 	local function wheel(d) t.s.top = max(0, min(all - rows, t.s.top + d)) a:redraw() end
 	local function cell(i) local k = i - 1 - t.s.top * cols return x + 2 + (k % cols) * gap, y + 2 + floor(k / cols) * ch end
-	u:at(x, y, w - 13, h, { wheel = wheel, click = function() if not band or band.small then t.sel, t.cur = {}, nil end band = nil end,
+	u:at(x, y, w - 13, h, { wheel = wheel, drop = dropinto(t.dir), click = function(_, _, m) if (not band or band.small) and not m.ctrl and not m.shift then t.sel, t.cur = {}, nil end band = nil end,
 		right = function(px, py) t.sel = {} xf.menu{ p = a, x = px, y = py, items = filemenu() } end,
-		press = function(px, py) band = { px, py, px, py, small = true } end, release = function() if band and not band.small then after(0, function() band = nil a:redraw() end) end end,
+		press = function(px, py, m) band = { px, py, px, py, small = true, had = m.ctrl and t.sel or {} } end, release = function() if band and not band.small then after(0, function() band = nil a:redraw() end) end end,
 		drag = function(px, py)
 			if not band then return end
 			band[3], band[4] = px, py
 			if math.abs(px - band[1]) + math.abs(py - band[2]) > 6 then band.small = nil end
 			t.sel = {}
+			for k in pairs(band.had) do t.sel[k] = true end
 			for i = t.s.top * cols + 1, min(#t.files, (t.s.top + rows) * cols) do
 				local ix, iy = cell(i)
 				if ix + gap - 8 > min(band[1], px) and ix + 8 < max(band[1], px) and iy + ch - 6 > min(band[2], py) and iy + 6 < max(band[2], py) then t.sel[t.files[i].path] = true end
@@ -528,7 +545,8 @@ local function icons(u, x, y, w, h, compact)
 		local ix, iy = cell(i)
 		local on = t.sel[f.path]
 		local over = u:at(ix, iy, gap - 2, ch - 2, {
-			click = function() pick(i) if xf.conf["files.single"] then open(f) end end, double = function() if not xf.conf["files.single"] then open(f) end end,
+			click = function(_, _, m) pick(i, m) if xf.conf["files.single"] and not m.ctrl and not m.shift then open(f) end end,
+			carry = function() return givefiles(i) end, drop = f.dir and dropinto(f.path) or dropinto(t.dir), double = function() if not xf.conf["files.single"] then open(f) end end,
 			middle = function() if f.dir then newtab(f.path) end end, wheel = wheel,
 			right = function(px, py) if not on then pick(i) end xf.menu{ p = a, x = px, y = py, items = filemenu() } a:redraw() end })
 		if on then c:rect(ix, iy, gap - 2, ch - 2, { radius = 4, color = theme.accent .. (compact and "" or "40") }) elseif over then c:rect(ix, iy, gap - 2, ch - 2, { radius = 4, color = theme.hover }) end
@@ -579,7 +597,10 @@ local function list(u, x, y, w, h)
 			if cw[3] > 0 then u:text(x2 + cw[2] + 8, ry + 12, f.link and "link to " .. kinds.type(f)[3] or kinds.type(f)[3], { width = cw[3] - 14, color = ink or theme.dim }) end
 			u:text(x2 + cw[2] + cw[3] + 8, ry + 12, when(f.time), { width = cw[4] - 10, color = ink or theme.dim })
 		end,
-		pick = function(i) if not (t.sel[t.files[i].path] and #chosen() > 1) then pick(i) end if xf.conf["files.single"] then open(t.files[i]) end end, open = function(i) open(t.files[i]) end,
+		pick = function(i, _, _, m)	-- without m: for its menu
+			if m or not t.sel[t.files[i].path] then pick(i, m) end
+			if m and not m.ctrl and not m.shift and xf.conf["files.single"] then open(t.files[i]) end
+		end, carry = givefiles, drop = function(i, kind, data, m) dropinto(i and t.files[i].dir and t.files[i].path or t.dir)(kind, data, m) end, open = function(i) open(t.files[i]) end,
 		menu = function(i, px, py) xf.menu{ p = a, x = px, y = py, items = filemenu() } end,
 		none = function() t.sel, t.cur = {}, nil end, nonemenu = function(px, py) t.sel = {} xf.menu{ p = a, x = px, y = py, items = filemenu() } end })
 end
@@ -593,7 +614,7 @@ local function side(u, x, y, w, h)
 		o = o or {}
 		if yy + 25 > last then return end
 		local on = path == T().dir or path == "trash:" and intrash()
-		local over = u:at(x, yy, w, 25, { click = o.click or function() go(path) end, middle = function() newtab(path) end, right = function(px, py)
+		local over = u:at(x, yy, w, 25, { drop = path:sub(1, 1) == "/" and dropinto(path) or path == "trash:" and dropinto(trash) or nil, click = o.click or function() go(path) end, middle = function() newtab(path) end, right = function(px, py)
 			xf.menu{ p = a, x = px, y = py, items = o.menu or { { "Open", function() go(path) end, icon = "open" }, { "Open in New Tab", function() newtab(path) end }, { "Open in New Window", function() xf.run("thunar " .. quote(path)) end } } } end })
 		if on then c:rect(x, yy, w, 25, { color = theme.accent }) elseif over then c:rect(x, yy, w, 25, { color = theme.hover }) end
 		xf.icon(c, icon, x + 14, yy + 4, 17)
@@ -666,7 +687,7 @@ local function draw(u)
 		local tw = min(180, (u.w - left) / #tabs)
 		for i, q in ipairs(tabs) do
 			local tx = left + (i - 1) * tw
-			u:at(tx, y, tw, 26, { click = function() tab, search = i, nil finding.open = nil a:set{ title = title() } end, middle = function() closetab(i) end })
+			u:at(tx, y, tw, 26, { drop = dropinto(q.dir), click = function() tab, search = i, nil finding.open = nil a:set{ title = title() } end, middle = function() closetab(i) end })
 			c:rect(tx, y, tw - 1, 26, { color = i == tab and theme.base or theme.bg })
 			if i == tab then c:rect(tx, y, tw - 1, 2, { color = theme.accent }) end
 			u:text(tx + 10, y + 14, q.dir == trash and "Trash" or q.dir == "/" and "File System" or q.dir:match("[^/]*$"), { width = tw - 36, color = i ~= tab and theme.dim or nil })
@@ -699,7 +720,7 @@ local function draw(u)
 end
 
 local typed, typedat = "", 0
-local function key(k)
+local function key(k, m)
 	local t = T()
 	if k == "ctrl-l" then editing = true xf.setentry(place, t.dir) place.all = true a.entry = place return true end
 	if k == "ctrl-f" then finding.open = true a.entry = finding return true end
@@ -709,22 +730,29 @@ local function key(k)
 	end
 	local n = #t.files
 	local move = ({ left = -1, right = 1, up = -cols, down = cols, pageup = -cols * page, pagedown = cols * page, home = -1e6, ["end"] = 1e6 })[k]
-	if move and n > 0 then
+	if move and n > 0 and not m.alt then
 		if (k == "left" or k == "right") and cols == 1 then return true end
 		local i = t.cur and max(1, min(n, t.cur + move)) or 1
-		pick(i)
+		if m.shift and not t.from then t.from = t.cur or i end
+		pick(i, { shift = m.shift })
 		t.s.show = i
 		return true
 	end
 	local does = {
-		["return"] = openall, backspace = up, delete = remove, f2 = rename, f5 = reload, ["ctrl-r"] = reload, ["ctrl-t"] = function() newtab(t.dir) end, ["ctrl-w"] = function() closetab() end, ["ctrl-q"] = quit,
+		["return"] = openall, backspace = up, f2 = rename, f5 = reload, ["ctrl-r"] = reload, ["ctrl-t"] = function() newtab(t.dir) end, ["ctrl-w"] = function() closetab() end, ["ctrl-q"] = quit,
 		["ctrl-n"] = function() create(true) end, ["ctrl-a"] = selectall, ["ctrl-s"] = pattern, ["ctrl-c"] = function() kinds.copy(paths()) cutnow = {} end, ["ctrl-x"] = function() kinds.copy(paths(), true) cutnow = kinds.cutfiles() end,
 		["ctrl-v"] = function() if not intrash() then kinds.paste(t.dir, reload) end end, f9 = function() xf.save("files.hidden", not xf.conf["files.hidden"]) reload() end,
 		["ctrl-b"] = function() xf.save("files.side", xf.conf["files.side"] == "places" and "none" or "places") end, ["ctrl-p"] = function() local l = chosen() properties(l[1] and l[1].path or t.dir) end,
 		f6 = function() xf.save("files.view", "icons") end, f7 = function() xf.save("files.view", "list") end, f8 = function() xf.save("files.view", "compact") end,
 		escape = function() t.sel, t.cur = {}, nil end, f4 = function() spawn("cd " .. quote(t.dir) .. "; " .. xf.terminal()) end,
 	}
-	does.delete = function() remove() end
+	does.delete = function() remove(m.shift) end
+	does["ctrl-1"], does["ctrl-2"], does["ctrl-3"], does["ctrl-h"] = does.f6, does.f7, does.f8, does.f9
+	does["ctrl-+"] = function() xf.save("files.zoom", min(128, xf.conf["files.zoom"] + 16)) end
+	does["ctrl-="] = does["ctrl-+"]
+	does["ctrl--"] = function() xf.save("files.zoom", max(16, xf.conf["files.zoom"] - 16)) end
+	does["ctrl-0"] = function() xf.save("files.zoom", nil) end
+	if m.alt then does = { left = back, right = forward, up = up, home = function() go(xf.home) end, ["return"] = function() local l = chosen() properties(l[1] and l[1].path or t.dir) end } end
 	if does[k] then does[k]() return true end
 	if k == "space" then k = " " end
 	if k:match("^[\32-\126]$") or k:match("^[\194-\244][\128-\191]+$") then	-- to the name that begins so
