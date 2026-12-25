@@ -29,12 +29,11 @@ local function properties(path)
 	if dir == "" then dir = "/" end
 	if path == "trash:" then path, name = trash, "Trash" end
 	local f
-	local s = xf.sh("find " .. quote(path) .. " -maxdepth 0 -printf '%y\\t%Y\\t%s\\t%T@\\t%A@\\t%m\\t%u\\t%g\\t%l'")
-	local v = {}
-	s = s .. "\t"
-	for x in s:gmatch("([^\t]*)\t") do v[#v + 1] = x end
-	if #v < 9 then return xf.error("Failed to show the properties", path .. ": no such file.") end
-	f = { name = name, path = path, dir = v[2] == "d", size = tonumber(v[3]), time = tonumber(v[4]), read = tonumber(v[5]), mode = v[6], user = v[7], group = v[8], link = v[9] ~= "" and v[9] or nil }
+	local q = quote(path)
+	local s = xf.sh("export LC_ALL=C; stat -c '%s|%Y|%X|%a|%U|%G' " .. q .. " && { stat -Lc %F " .. q .. " || echo; readlink " .. q .. "; }")
+	local size, time, read, mode, user, group, what, link = s:match("^(%d+)|(%d+)|(%d+)|(%d+)|([^|\n]*)|([^\n]*)\n([^\n]*)\n(.*)$")
+	if not size then return xf.error("Failed to show the properties", path .. ": no such file.") end
+	f = { name = name, path = path, dir = what == "directory", size = tonumber(size), time = tonumber(time), read = tonumber(read), mode = mode, user = user, group = group, link = link ~= "" and link:gsub("\n$", "") or nil }
 	local kind = kinds.type(f)
 	local e = xf.entry(name)
 	local tab, a = 1, nil
@@ -93,7 +92,7 @@ local function properties(path)
 	end }
 	if f.dir then
 		after(50, function()
-			local n = xf.trim(xf.sh("timeout 10 du -sb " .. quote(path) .. " | cut -f1"))
+			local n = xf.trim(xf.sh("n=$(timeout 10 du -sb " .. quote(path) .. " | cut -f1); [ -n \"$n\" ] || n=$(timeout 10 du -sk " .. quote(path) .. " | awk '{ printf \"%.0f\", $1 * 1024 }'); echo $n"))
 			local c = xf.trim(xf.sh("timeout 10 find " .. quote(path) .. " -mindepth 1 | wc -l"))
 			size = n ~= "" and c .. " items, totalling " .. xf.bytes(n) or "unknown"
 			a:redraw()
@@ -208,7 +207,7 @@ local function load(t, keep)
 	local d = t.dir
 	t.stamp = stamp(d)
 	if search and t == T() then
-		local out = xf.sh("timeout 15 find " .. quote(d) .. " -mindepth 1 " .. (xf.conf["files.hidden"] and "" or "-not -path '*/.*' ") .. "-iname " .. quote("*" .. search:gsub("[%[%]*?\\]", "\\%0") .. "*") .. " | head -n 500")
+		local out = xf.sh("timeout 15 find " .. quote(d) .. " -mindepth 1 " .. (xf.conf["files.hidden"] and "" or "! -path '*/.*' ") .. "-iname " .. quote("*" .. search:gsub("[%[%]*?\\]", "\\%0") .. "*") .. " | head -n 500")
 		t.files = {}
 		for _, p in ipairs(xf.lines(out)) do
 			t.files[#t.files + 1] = { name = p:match("[^/]*$"), path = p, dir = false, size = 0, time = 0 }
@@ -217,7 +216,7 @@ local function load(t, keep)
 		local q = {}
 		for i, f in ipairs(t.files) do q[i] = quote(f.path) end
 		if #q > 0 then
-			for i, l in ipairs(xf.lines(xf.sh("stat -Lc '%F|%s|%Y|%a|%U|%G' " .. table.concat(q, " ")))) do
+			for i, l in ipairs(xf.lines(xf.sh("LC_ALL=C stat -Lc '%F|%s|%Y|%a|%U|%G' " .. table.concat(q, " ")))) do
 				local k, z, m, o, us, g = l:match("^(.-)|(%d+)|(%d+)|(%d+)|(.-)|(.*)$")
 				local f = t.files[i]
 				if f and k then f.dir, f.size, f.time, f.mode, f.user, f.group = k == "directory", tonumber(z), tonumber(m), o, us, g end

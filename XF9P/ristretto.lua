@@ -26,7 +26,7 @@ local function get(path)
 	local f = path
 	local ok, w, h = xf.goodimage(f)
 	if (not ok or turn ~= 0) and xf.has("convert") then
-		f = xf.trim(xf.sh("mktemp --suffix=.png"))
+		f = xf.trim(xf.sh("mktemp"))
 		tmp[#tmp + 1] = f
 		xf.sh("timeout 20 convert " .. quote(path .. "[0]") .. " -auto-orient -rotate " .. turn .. " " .. quote("png:" .. f))
 		ok, w, h = xf.goodimage(f)

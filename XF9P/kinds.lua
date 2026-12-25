@@ -43,26 +43,24 @@ function kinds.type(f)
 end
 function kinds.icon(f) return kinds.type(f)[1] end
 
--- name, path, dir, link, size, time, mode, user, group; a name has no \1 in it
+-- name, path, dir, link, size, time, mode, user, group; a name has no \1 in it.
+-- find and stat only as busybox has them, too: no -printf
 function kinds.list(dir, hidden)
-	local t = {}
-	local out = xf.sh("find " .. quote(dir:sub(-1) == "/" and dir or dir .. "/") .. " -mindepth 1 -maxdepth 1 " .. (hidden and "" or "! -name '.*' ")
-		.. "-printf '%f\\t%y\\t%Y\\t%s\\t%T@\\t%m\\t%u\\t%g\\t%l\\1\\n'")
+	local t, links = {}, {}
 	local base = dir == "/" and "/" or dir .. "/"
-	local at = 1
-	while true do
-		local e = out:find("\1\n", at, true)
-		if not e then break end
-		local f = {}
-		local l = out:sub(at, e - 1) .. "\t"
-		for v in l:gmatch("([^\t]*)\t") do f[#f + 1] = v end
-		at = e + 2
-		if #f >= 9 then
-			-- a tab in the name: the others are counted from the end
-			local n = #f
-			while n > 9 do f[1] = f[1] .. "\t" .. table.remove(f, 2) n = n - 1 end
-			t[#t + 1] = { name = f[1], path = base .. f[1], dir = f[3] == "d", link = f[2] == "l" and f[9] or nil, broken = f[3] == "N" or f[3] == "L",
-				size = tonumber(f[4]) or 0, time = tonumber(f[5]) or 0, mode = f[6], user = f[7], group = f[8] }
+	local all = "find " .. quote(base) .. " -mindepth 1 -maxdepth 1 " .. (hidden and "" or "! -name '.*' ")
+	local out = xf.sh("export LC_ALL=C; " .. all .. "-exec stat -c '%F|%s|%Y|%a|%U|%G|%n\1' {} +")
+	if out:find("symbolic link|", 1, true) then
+		local l = xf.sh("export LC_ALL=C; " .. all .. "-type l -exec sh -c 'for f; do printf \"%s\1\" \"$f\" \"$(readlink \"$f\")\" \"$(stat -Lc %F \"$f\" 2>/dev/null)\"; done' sh {} +")
+		for f, to, what in l:gmatch("([^\1]*)\1([^\1]*)\1([^\1]*)\1") do links[f] = { to, what } end
+	end
+	for l in out:gmatch("([^\1]*)\1\n") do
+		local what, size, time, mode, user, group, path = l:match("^([^|]*)|(%d+)|(%d+)|(%d+)|([^|]*)|([^|]*)|(.*)$")
+		if path then
+			local name, link = path:match("[^/]*$"), links[path]
+			if link then what = link[2] end
+			t[#t + 1] = { name = name, path = base .. name, dir = what == "directory", link = link and link[1], broken = what == "",
+				size = tonumber(size), time = tonumber(time), mode = mode, user = user, group = group }
 		end
 	end
 	table.sort(t, function(a, b)

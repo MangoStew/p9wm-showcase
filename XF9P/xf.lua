@@ -68,7 +68,7 @@ function xf.writefile(name, s)
 	local ok, e = f:write(s)
 	f:close()
 	if not ok then os.remove(new) return nil, e end
-	if xf.exists(name) then os.execute("chmod --reference=" .. quote(name) .. " -- " .. quote(new) .. " 2>/dev/null") end
+	if xf.exists(name) then os.execute("chmod \"$(stat -Lc %a " .. quote(name) .. ")\" " .. quote(new) .. " 2>/dev/null") end
 	ok, e = os.rename(new, name)
 	if not ok then return nil, e end
 	return true

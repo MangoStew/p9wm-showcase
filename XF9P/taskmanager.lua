@@ -28,6 +28,20 @@ local function read()
 	if #cpuh > 120 then table.remove(cpuh, 1) table.remove(memh, 1) end
 	-- all of them by one ps: a read of each is hundreds
 	local out = xf.sh("ps -eo pid=,ppid=,user:32=,rss=,vsz=,ni=,stat=,cputimes=,args= -ww")
+	if not out:find("%d") then	-- busybox's ps can't
+		local l = {}
+		for user, pid in xf.sh("stat -c '%U %n' /proc/[0-9]*"):gmatch("(%S+) /proc/(%d+)") do
+			local s = (all or user == me) and xf.readfile("/proc/" .. pid .. "/stat")
+			if s then
+				local name, rest = s:match("^%d+ %((.*)%) (.*)$")
+				local f = {}
+				for v in (rest or ""):gmatch("%S+") do f[#f + 1] = v end
+				local args = xf.trim(((xf.readfile("/proc/" .. pid .. "/cmdline") or ""):gsub("[%z\n]", " ")))
+				if #f >= 22 then l[#l + 1] = table.concat({ pid, f[2], user, math.floor(tonumber(f[22]) * 4), math.floor(tonumber(f[21]) / 1024), f[17], f[1], 0, args ~= "" and args or "[" .. name .. "]" }, " ") end
+			end
+		end
+		out = table.concat(l, "\n")
+	end
 	local now, t = os.clock(), {}
 	local seen = {}
 	for l in out:gmatch("[^\n]+") do

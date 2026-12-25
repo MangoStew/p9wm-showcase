@@ -89,7 +89,7 @@ local function pictures()
 	local q = {}
 	for i, d in ipairs(dirs) do q[i] = quote(d) end
 	local t = { { ":xf9p", "XF9P" }, { ":pines", "Pines" } }
-	for f in xf.sh("find -L " .. table.concat(q, " ") .. " -maxdepth 2 -type f \\( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \\) -size -20M | awk '!s[$0]++' | head -n 200"):gmatch("[^\n]+") do t[#t + 1] = { f, f:match("[^/]*$") } end
+	for f in xf.sh("find -L " .. table.concat(q, " ") .. " -maxdepth 2 -type f \\( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \\) -size -20971520c | awk '!s[$0]++' | head -n 200"):gmatch("[^\n]+") do t[#t + 1] = { f, f:match("[^/]*$") } end
 	return t
 end
 local goods = {}
